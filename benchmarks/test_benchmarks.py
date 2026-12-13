@@ -160,3 +160,53 @@ def test_imwriteEx_imreadEx(benchmark, small, tmp_path):
 def test_fourPointTransform(benchmark, bgr):
     pts = np.array([(100, 100), (1500, 150), (1400, 900), (200, 1000)], np.float32)
     benchmark(cv.fourPointTransform, bgr, pts)
+
+
+# --- 1.1.0: segmentation, measurement and batch I/O ----------------------------------------
+
+
+def _touching_discs(radius: int) -> np.ndarray:
+    """Three touching discs of ``radius`` on a ``6 * radius`` square mask."""
+    size = 6 * radius
+    mask = np.zeros((size, size), np.uint8)
+    for cx, cy in ((2 * radius, 2 * radius), (int(3.8 * radius), 2 * radius), (3 * radius, int(3.7 * radius))):
+        cv.circle(mask, (cx, cy), radius, 255, cv.FILLED)
+    return mask
+
+
+def test_splitTouching(benchmark):
+    mask = _touching_discs(150)  # 900x900, blobs 300 px across
+    benchmark(cv.splitTouching, mask, minDistance=10)
+
+
+def test_watershedEx(benchmark):
+    mask = _touching_discs(100)
+    img = cv.cvtColor(mask, cv.COLOR_GRAY2BGR)
+    benchmark(cv.watershedEx, img, mask=mask, minDistance=10)
+
+
+def test_shapeDescriptors(benchmark, mask):
+    contours = cv.findContoursEx(mask, minArea=10)
+    benchmark(lambda: [cv.shapeDescriptors(c) for c in contours])
+
+
+def test_feretDiameter(benchmark, mask):
+    contours = cv.findContoursEx(mask, minArea=10)
+    benchmark(lambda: [cv.feretDiameter(c) for c in contours])
+
+
+def test_stackImages_resize(benchmark, small):
+    images = [small, cv.resize(small, (320, 180)), cv.resize(small, (800, 450))] * 4
+    benchmark(cv.stackImages, images, size=(320, 180))
+
+
+def test_stackImages_pad(benchmark, small):
+    images = [small, cv.resize(small, (320, 180)), cv.resize(small, (600, 300))] * 4
+    benchmark(cv.stackImages, images, pad=True)
+
+
+def test_ImageSequence_iteration(benchmark, small, tmp_path):
+    for i in range(12):
+        cv.imwriteEx(tmp_path / f"frame{i}.png", small)
+    seq = cv.ImageSequence(tmp_path)
+    benchmark(lambda: [image.shape for image in seq])

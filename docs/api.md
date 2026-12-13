@@ -265,6 +265,10 @@ The modules mirror OpenCV's modules (see [Design principles](principles.md)).
 
 ::: cv2u.imgproc.color.flattenAlpha
 
+::: cv2u.imgproc.color.toOklab
+
+::: cv2u.imgproc.color.fromOklab
+
 ::: cv2u.imgproc.color.hexToBGR
 
 ::: cv2u.imgproc.color.bgrToHex
@@ -410,6 +414,12 @@ The modules mirror OpenCV's modules (see [Design principles](principles.md)).
 ::: cv2u.imgproc.features.FeatureMatches
 
 ::: cv2u.imgproc.features.alignImages
+
+::: cv2u.imgproc.features.createFeatureDetector
+
+::: cv2u.imgproc.features.createLightGlueMatcher
+
+::: cv2u.imgproc.features.availableFeatureDetectors
 
 ::: cv2u.imgproc.detect.findLines
 
@@ -658,6 +668,10 @@ The modules mirror OpenCV's modules (see [Design principles](principles.md)).
 ::: cv2u.videoio.reader.VideoWriterEx
 
 ::: cv2u.videoio.reader.CameraStream
+
+::: cv2u.videoio.reader.MultiCapture
+
+::: cv2u.videoio.reader.waitAnyFrames
 
 ::: cv2u.videoio.reader.FPSCounter
 

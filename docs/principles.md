@@ -54,6 +54,9 @@ Never re-implement something OpenCV already does well.
 | `intensityProfile`, `PixelScale` | `cv.LineIterator` is not exposed to Python and has no sub-pixel sampling; every measurement is in pixels. |
 | `ImageSequence`, `imreadParallel`, `imreadCached` | `cv.VideoCapture` reads image sequences only in order and sorts `img10` before `img2`; thread pools and decoded-image caches are rewritten per project. |
 | `Timer`, `benchmarkFunction` | `cv.getTickCount() / cv.getTickFrequency()` has no laps, warm-up or statistics. |
+| `toOklab`, `fromOklab` | `cv.COLOR_BGR2Oklab` exists only from OpenCV 5.1, and its 8-bit output is rescaled. |
+| `createFeatureDetector`, `createLightGlueMatcher` | Detector factories differ between versions (AKAZE is gone in 5; ALIKED and DISK need ONNX files and a Params object), and LightGlue needs keypoints and image sizes before every match. |
+| `MultiCapture`, `waitAnyFrames` | `cv.VideoCapture.waitAny` works only with V4L and only grabs; reading several cameras in sync is a grab/retrieve loop. |
 | `drawDashedLine`, `drawDashedRectangle`, `drawHistogram` | OpenCV draws only solid lines, and `cv.calcHist` only returns numbers. |
 | `largestComponent`, `cutout` | Keeping the main object and cutting it out with transparency take component and alpha bookkeeping. |
 | `transformPoints` | `cv.transform` and `cv.perspectiveTransform` need `(N, 1, 2)` float arrays and a different function per matrix type. |

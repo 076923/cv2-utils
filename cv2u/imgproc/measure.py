@@ -440,9 +440,9 @@ def _bilinear(image: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.nda
     xb = np.clip(x0.astype(np.int64) + 1, 0, width - 1)
     ya = np.clip(y0.astype(np.int64), 0, height - 1)
     yb = np.clip(y0.astype(np.int64) + 1, 0, height - 1)
-    values = image.astype(np.float64)
-    top = values[ya, xa] * (1 - fx) + values[ya, xb] * fx
-    bottom = values[yb, xa] * (1 - fx) + values[yb, xb] * fx
+    # Gather the four neighbours first and convert only those: converting the whole image costs more than the line.
+    top = image[ya, xa].astype(np.float64) * (1 - fx) + image[ya, xb].astype(np.float64) * fx
+    bottom = image[yb, xa].astype(np.float64) * (1 - fx) + image[yb, xb].astype(np.float64) * fx
     return np.asarray(top * (1 - fy) + bottom * fy)
 
 

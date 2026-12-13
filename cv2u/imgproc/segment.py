@@ -182,9 +182,9 @@ def watershedEx(
     and leaves the background label arbitrary. This builds the markers from the distance transform of the
     foreground when ``markers`` is ``None`` (the classic recipe for touching coins or cells) and normalizes the
     result: background is ``0``, objects are ``1..N`` with no gaps, the ``-1`` lines along the object borders are
-    given back to the object, and the ``-1`` lines between two objects are mapped to ``0`` (so neighbouring
-    objects are separated by a one-pixel gap). With automatic markers, blobs too small to get a seed keep one
-    label each.
+    given back to the object, and the ``-1`` lines between two objects are mapped to ``0`` (mostly a one-pixel
+    gap; where the ridge is diagonal, two labels can touch). With automatic markers, blobs too small to get a seed
+    keep one label each.
 
     Args:
         src: 8-bit grayscale, BGR or BGRA image.
@@ -238,8 +238,8 @@ def splitTouching(mask: np.ndarray, *, minDistance: float = 0, threshold: float 
 
     The usual "count the touching coins" recipe needs a color image for ``cv.watershed``; here the distance
     transform itself drives the flooding, so a mask alone is enough, and the cut lands on the neck between two
-    blobs regardless of their sizes. The flooding runs level by level, so the time grows with the largest blob
-    radius (a few hundred pixels is still fast).
+    blobs regardless of their sizes. The flooding visits only the mask pixels, so a megapixel mask with blobs a
+    few hundred pixels wide takes a fraction of a second.
 
     Args:
         mask: Binary mask; nonzero (or ``True``) pixels are foreground.
@@ -247,7 +247,8 @@ def splitTouching(mask: np.ndarray, *, minDistance: float = 0, threshold: float 
         threshold: Fraction of the distance-transform peak above which pixels become seeds.
 
     Returns:
-        ``int32`` label map: ``0`` background, ``1..N`` blobs (touching blobs are separated by a one-pixel gap).
+        ``int32`` label map: ``0`` background, ``1..N`` blobs. Where two blobs meet, the pixels both floods reach
+        in the same step stay ``0``, so there is mostly a thin gap, but neighbouring labels can also touch directly.
         Blobs too small to get a seed of their own keep one label each.
 
     Raises:
@@ -279,12 +280,10 @@ def _labelUnseeded(fg: np.ndarray, labels: np.ndarray) -> np.ndarray:
     unseeded = np.setdiff1d(np.unique(parts[rest > 0]), np.unique(parts[touched]))
     if unseeded.size == 0:
         return labels
-    out = labels.copy()
-    next_label = int(np.max(labels)) + 1
-    for part in unseeded.tolist():
-        out[parts == part] = next_label
-        next_label += 1
-    return out
+    lut = np.zeros(count, np.int32)  # one lookup instead of a full-image comparison per blob
+    lut[unseeded] = np.arange(int(np.max(labels)) + 1, int(np.max(labels)) + 1 + unseeded.size, dtype=np.int32)
+    new = lut[parts]
+    return np.where(new > 0, new, labels).astype(np.int32)
 
 
 def _floodDistance(fg: np.ndarray, dist: np.ndarray, markers: np.ndarray) -> np.ndarray:
@@ -293,30 +292,46 @@ def _floodDistance(fg: np.ndarray, dist: np.ndarray, markers: np.ndarray) -> np.
     ``cv.watershed`` floods by the gradient between neighbours, which on a smooth distance relief degenerates to a
     breadth-first race from the seeds. Flooding by distance level instead puts the ridge where the two blobs meet
     (their neck). Pixels reached by two labels in the same step stay 0 (the one-pixel boundary).
+
+    Only the pixels still waiting to be labeled are visited (as flat indices into a zero-padded label image, so
+    the 8 neighbours need no bounds checks), which keeps the cost proportional to the mask area instead of
+    "image size x number of steps".
     """
-    labels = markers.astype(np.float32)
-    labels[fg == 0] = 0
-    blocked = np.zeros(fg.shape, dtype=bool)
-    kernel = np.ones((3, 3), np.uint8)
+    height, width = fg.shape
+    stride = width + 2
+    padded = np.zeros((height + 2, stride), np.int32)
+    padded[1:-1, 1:-1] = np.where(fg > 0, markers, 0)
+    flat = padded.reshape(-1)
+    # Unlabeled foreground pixels sorted by distance; a level takes in the pixels whose distance exceeds it.
+    ys, xs = np.nonzero((fg > 0) & (padded[1:-1, 1:-1] == 0))
+    values = dist[ys, xs]
+    order = np.argsort(values, kind="stable")
+    values = values[order]
+    pending = ((ys + 1) * stride + (xs + 1))[order]
+    offsets = np.array([-stride - 1, -stride, -stride + 1, -1, 1, stride - 1, stride, stride + 1], np.intp)
+    none = np.iinfo(np.int32).max
     peak = float(dist.max())
     step = max(1.0, peak / 256.0)
     level = peak
-    inside = fg > 0
+    entered = len(pending)  # pending[entered:] have joined the candidates
+    candidates = pending[:0]
     while level > 0:
         level -= step
-        allowed = inside & (dist > level) & (labels == 0) & ~blocked
-        while allowed.any():
-            hi = cv2.dilate(labels, kernel)
-            front = allowed & (hi > 0)
+        start = int(np.searchsorted(values, np.float32(level), side="right"))
+        if start < entered:
+            candidates = np.concatenate([candidates, pending[start:entered]])
+            entered = start
+        while candidates.size:
+            neighbours = flat[candidates[:, None] + offsets]
+            hi = neighbours.max(axis=1)
+            front = hi > 0
             if not front.any():
                 break  # the rest of this level is not reachable yet; wait for a lower level
-            lo = -cv2.dilate(-np.where(labels > 0, labels, np.inf).astype(np.float32), kernel)
-            conflict = front & (hi != lo)
-            grow = front & ~conflict
-            labels[grow] = hi[grow]
-            blocked |= conflict
-            allowed &= ~front
-    return labels.astype(np.int32)
+            lo = np.where(neighbours > 0, neighbours, none).min(axis=1)
+            grow = front & (hi == lo)  # reached by two labels at once: stays 0 (the ridge) and is not revisited
+            flat[candidates[grow]] = hi[grow]
+            candidates = candidates[~front]
+    return np.ascontiguousarray(padded[1:-1, 1:-1])
 
 
 def floodFillEx(
@@ -401,6 +416,9 @@ def connectedComponentsEx(mask: np.ndarray, *, connectivity: int = 8, minArea: i
     the background in row 0. This gives one named tuple per region, sorted by area, so "the second largest blob"
     is ``components[1]`` and its box is ``components[1].box``.
 
+    Every component carries a mask of the full image size, so memory grows as "components x image size": for
+    thousands of regions, raise ``minArea`` or use :func:`keepComponents` (one mask for all of them) instead.
+
     Args:
         mask: Binary mask; nonzero (or ``True``) pixels are foreground.
         connectivity: 8 (diagonal neighbors connect) or 4.
@@ -432,7 +450,10 @@ def connectedComponentsEx(mask: np.ndarray, *, connectivity: int = 8, minArea: i
         centroid = (float(centroids[label, 0]), float(centroids[label, 1]))
         x, y, w, h = box
         component_mask = np.zeros(labels.shape, np.uint8)  # compare inside the box only, not the whole image
-        component_mask[y : y + h, x : x + w] = (labels[y : y + h, x : x + w] == label) * np.uint8(255)
+        # cv.compare gives the 0/255 mask directly and is several times faster than NumPy's == and * 255.
+        component_mask[y : y + h, x : x + w] = cv2.compare(
+            labels[y : y + h, x : x + w], np.full((1, 1), label, np.int32), cv2.CMP_EQ
+        )
         components.append(Component(label, area, box, centroid, component_mask))
     components.sort(key=lambda c: (-c.area, c.label))
     return components
