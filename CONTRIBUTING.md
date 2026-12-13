@@ -53,11 +53,11 @@ and builds the documentation.
 
 ## Generated files
 
-- `cv2u/_cv2_exports.pyi` re-exports OpenCV's names for type checkers. It is generated from the first OpenCV 5
-  release; names it does not list (newer, or only in OpenCV 4) are typed as `Any`. CI checks that it is up to date:
+- `cv2u/_cv2_exports.pyi` re-exports OpenCV's names for type checkers. It is generated from OpenCV
+  5.1; names it does not list (newer, or only in OpenCV 4) are typed as `Any`. CI checks that it is up to date:
 
   ```bash
-  pip install "opencv-python==5.0.0.93"
+  pip install "opencv-python==5.1.0.95"
   python tools/generate_cv2_exports.py
   ```
 
