@@ -26,11 +26,13 @@ from .motion import (
 from .reader import (
     CameraStream,
     FPSCounter,
+    MultiCapture,
     VideoReader,
     VideoWriterEx,
     formatTimestamp,
     frameToTime,
     timeToFrame,
+    waitAnyFrames,
 )
 from .video import VideoInfo, readFrameAt, readFrames, videoInfo, writeVideo
 
@@ -38,6 +40,7 @@ __all__ = [
     "CameraStream",
     "FPSCounter",
     "MotionAccumulator",
+    "MultiCapture",
     "MultiTrackerEx",
     "TrackerEx",
     "VideoInfo",
@@ -67,5 +70,6 @@ __all__ = [
     "videoInfo",
     "videoThumbnail",
     "videoToGif",
+    "waitAnyFrames",
     "writeVideo",
 ]

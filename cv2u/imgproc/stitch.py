@@ -1,7 +1,7 @@
 """Image stitching: ``cv.Stitcher`` with exceptions instead of status codes, and a two-image homography stitch."""
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -69,6 +69,8 @@ def stitchPair(
     maxFeatures: int = 2000,
     ransacThreshold: float = 5.0,
     minMatches: int = 10,
+    *,
+    matcher: Any = None,
 ) -> np.ndarray:
     """Stitch two overlapping images by a homography, on a canvas large enough to hold both.
 
@@ -84,6 +86,7 @@ def stitchPair(
         maxFeatures: Keypoint limit.
         ransacThreshold: Reprojection error in pixels above which a match counts as an outlier.
         minMatches: Fail when fewer matches pass the ratio test.
+        matcher: Descriptor matcher, e.g. a LightGlue matcher, as for :func:`matchFeatures`.
 
     Returns:
         The stitched image, same dtype and channel count as ``a``.
@@ -100,7 +103,7 @@ def stitchPair(
         b = toBGR(b)
     elif a.ndim == 2 and b.ndim == 3:
         b = cv2.cvtColor(b, cv2.COLOR_BGR2GRAY)
-    found = matchFeatures(b, a, method, maxFeatures, ratio)
+    found = matchFeatures(b, a, method, maxFeatures, ratio, matcher=matcher)
     if len(found.matches) < minMatches:
         raise ValueError(f"only {len(found.matches)} matches found, need at least {minMatches}; try method='SIFT'")
     matrix, _ = cv2.findHomography(found.srcPoints, found.dstPoints, cv2.RANSAC, ransacThreshold)

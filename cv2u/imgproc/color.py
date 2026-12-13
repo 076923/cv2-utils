@@ -2,6 +2,7 @@
 
 import string
 from collections.abc import Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -12,10 +13,12 @@ __all__ = [
     "bgrToHex",
     "distinctColors",
     "flattenAlpha",
+    "fromOklab",
     "hexToBGR",
     "toBGR",
     "toBGRA",
     "toGray",
+    "toOklab",
 ]
 
 
@@ -201,3 +204,121 @@ _PALETTE: list[tuple[int, int, int]] = [
     (128, 255, 0),
     (255, 0, 128),
 ]
+
+
+# --- Oklab ---------------------------------------------------------------------------------
+# Björn Ottosson's published matrices (https://bottosson.github.io/posts/oklab/), from linear sRGB.
+_LMS_FROM_RGB = np.array(
+    [
+        [0.4122214708, 0.5363325363, 0.0514459929],
+        [0.2119034982, 0.6806995451, 0.1073969566],
+        [0.0883024619, 0.2817188376, 0.6299787005],
+    ]
+)
+_LAB_FROM_LMS = np.array(
+    [
+        [0.2104542553, 0.7936177850, -0.0040720468],
+        [1.9779984951, -2.4285922050, 0.4505937099],
+        [0.0259040371, 0.7827717662, -0.8086757660],
+    ]
+)
+_LMS_FROM_LAB = np.array(
+    [
+        [1.0, 0.3963377774, 0.2158037573],
+        [1.0, -0.1055613458, -0.0638541728],
+        [1.0, -0.0894841775, -1.2914855480],
+    ]
+)
+_RGB_FROM_LMS = np.array(
+    [
+        [4.0767416621, -3.3077115913, 0.2309699292],
+        [-1.2684380046, 2.6097574011, -0.3413193965],
+        [-0.0041960863, -0.7034186147, 1.7076147010],
+    ]
+)
+_OKLAB_DTYPES = {np.dtype(np.uint8): 255.0, np.dtype(np.uint16): 65535.0, np.dtype(np.float32): 1.0}
+
+
+def _bgr_to_oklab(bgr: np.ndarray) -> np.ndarray:
+    """Oklab of float BGR values in ``[0, 1]`` (any shape ending in 3), as float32."""
+    code = getattr(cv2, "COLOR_BGR2Oklab", None)
+    flat = np.ascontiguousarray(bgr, dtype=np.float32).reshape(1, -1, 3)
+    if code is not None:
+        out: np.ndarray = cv2.cvtColor(flat, code)
+        return out.reshape(bgr.shape)
+    srgb = np.clip(flat[0, :, ::-1].astype(np.float64), 0.0, 1.0)
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    lab: np.ndarray = np.cbrt(linear @ _LMS_FROM_RGB.T) @ _LAB_FROM_LMS.T
+    return lab.astype(np.float32).reshape(bgr.shape)
+
+
+def _oklab_to_bgr(lab: np.ndarray) -> np.ndarray:
+    """Float BGR (clipped to ``[0, 1]``) of Oklab values (any shape ending in 3), as float32."""
+    code = getattr(cv2, "COLOR_Oklab2BGR", None)
+    flat = np.ascontiguousarray(lab, dtype=np.float32).reshape(1, -1, 3)
+    if code is not None:
+        bgr: np.ndarray = np.clip(cv2.cvtColor(flat, code), 0.0, 1.0)
+        return bgr.reshape(lab.shape)
+    linear = (flat[0].astype(np.float64) @ _LMS_FROM_LAB.T) ** 3 @ _RGB_FROM_LMS.T
+    linear = np.clip(linear, 0.0, 1.0)
+    srgb: np.ndarray = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - 0.055)
+    out: np.ndarray = np.clip(srgb[:, ::-1], 0.0, 1.0).astype(np.float32)
+    return out.reshape(lab.shape)
+
+
+def toOklab(src: np.ndarray) -> np.ndarray:
+    """Convert a BGR image to the Oklab color space as float32 (``L`` in ``[0, 1]``, ``a``/``b`` about ``±0.4``).
+
+    Oklab is a perceptual color space in which Euclidean distances, gradients and averages match what people see
+    better than CIE Lab (no hue shift when blending blue to white, for example). ``cv.COLOR_BGR2Oklab`` only exists
+    from OpenCV 5.1, and its 8-bit output is rescaled; this works on every OpenCV version (with a NumPy
+    implementation of the published formulas when the code is missing) and always returns the unscaled values.
+
+    Args:
+        src: BGR image, ``uint8``, ``uint16`` or float (float values are taken as ``[0, 1]``).
+
+    Returns:
+        float32 image of the same shape with the ``L``, ``a``, ``b`` channels.
+
+    Raises:
+        ValueError: If ``src`` is empty, does not have 3 channels or has another integer type.
+    """
+    check_image_not_empty("src", src)
+    if src.ndim != 3 or src.shape[2] != 3:
+        raise ValueError(f"src must be a 3-channel BGR image, got shape {src.shape}")
+    if src.dtype == np.uint8 or src.dtype == np.uint16:
+        return _bgr_to_oklab(src.astype(np.float32) / np.float32(_OKLAB_DTYPES[src.dtype]))
+    if src.dtype.kind != "f":
+        raise ValueError(f"src must be uint8, uint16 or float, got dtype {src.dtype}")
+    return _bgr_to_oklab(src)
+
+
+def fromOklab(src: np.ndarray, *, dtype: type | np.dtype[Any] = np.uint8) -> np.ndarray:
+    """Convert an Oklab image (as returned by :func:`toOklab`) back to BGR, clipping colors outside the sRGB gamut.
+
+    The counterpart of :func:`toOklab`; works on every OpenCV version (see there).
+
+    Args:
+        src: float image with the ``L``, ``a``, ``b`` channels.
+        dtype: Output type: ``np.uint8`` (default, ``[0, 255]``), ``np.uint16`` (``[0, 65535]``) or
+            ``np.float32`` (``[0, 1]``).
+
+    Returns:
+        BGR image of the same shape, in ``dtype``.
+
+    Raises:
+        ValueError: If ``src`` is empty, does not have 3 channels or is not finite, or ``dtype`` is not supported.
+    """
+    check_image_not_empty("src", src)
+    if src.ndim != 3 or src.shape[2] != 3:
+        raise ValueError(f"src must be a 3-channel Oklab image, got shape {src.shape}")
+    out_type = np.dtype(dtype)
+    if out_type not in _OKLAB_DTYPES:
+        raise ValueError(f"dtype must be uint8, uint16 or float32, got {out_type}")
+    if not np.all(np.isfinite(src)):
+        raise ValueError("src must not contain NaN or infinity")
+    bgr = _oklab_to_bgr(src)
+    scale = _OKLAB_DTYPES[out_type]
+    if scale == 1.0:
+        return bgr
+    return np.rint(bgr * scale).astype(out_type)

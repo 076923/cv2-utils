@@ -4,13 +4,14 @@
 ``dbscanColors``, ``meanShiftColors`` and ``clusterPoints`` need the ``cluster`` extra (scikit-learn).
 """
 
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import cv2
 import numpy as np
 from numpy.typing import ArrayLike
 
 from .._validate import check_finite, check_image_not_empty
+from ..imgproc.color import _bgr_to_oklab, _oklab_to_bgr
 
 __all__ = [
     "Clusters",
@@ -22,6 +23,35 @@ __all__ = [
     "kmeansColors",
     "meanShiftColors",
 ]
+
+
+ColorSpace = Literal["lab", "oklab"]
+"""The color space colors are clustered in: CIE ``"lab"`` (8-bit scale) or ``"oklab"`` (scaled by 255)."""
+
+# Oklab is scaled so its values span about the same range as 8-bit Lab, so eps/bandwidth/criteria carry over.
+_OKLAB_SCALE = 255.0
+
+
+def _check_space(space: str) -> None:
+    if space not in ("lab", "oklab"):
+        raise ValueError(f"space must be 'lab' or 'oklab', got {space!r}")
+
+
+def _to_space(src: np.ndarray, space: str) -> np.ndarray:
+    """The pixels of an 8-bit BGR image in ``space``, as float32 ``(N, 3)``."""
+    if space == "lab":
+        return cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+    oklab = _bgr_to_oklab(src.reshape(-1, 3).astype(np.float32) / np.float32(255.0))
+    return oklab * np.float32(_OKLAB_SCALE)
+
+
+def _from_space(centers: np.ndarray, space: str) -> np.ndarray:
+    """8-bit BGR colors ``(K, 3)`` of cluster centers in ``space``."""
+    if space == "lab":
+        lab = np.clip(np.rint(centers), 0, 255).astype(np.uint8).reshape(-1, 1, 3)
+        return np.asarray(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), dtype=np.uint8).reshape(-1, 3)
+    bgr = _oklab_to_bgr(np.asarray(centers, np.float32).reshape(-1, 3) / np.float32(_OKLAB_SCALE))
+    return np.rint(bgr * 255.0).astype(np.uint8)
 
 
 class Clusters(NamedTuple):
@@ -75,8 +105,8 @@ def _mean_colors(src: np.ndarray, maps: np.ndarray, count: int) -> np.ndarray:
 # --- DBSCAN / clusterPoints (scikit-learn) ---------------------------------------------
 
 
-def dbscanColors(src: np.ndarray, eps: float, minSamples: int = 4) -> Clusters:
-    """Cluster the pixel colors of a BGR image with DBSCAN (in the Lab color space), noise included.
+def dbscanColors(src: np.ndarray, eps: float, minSamples: int = 4, *, space: ColorSpace = "lab") -> Clusters:
+    """Cluster the pixel colors of a BGR image with DBSCAN (in the Lab or Oklab color space), noise included.
 
     Requires the ``cluster`` extra: ``pip install "python-opencv-utils[cluster]"``. Unlike :func:`kmeansColors`,
     the number of colors is found by DBSCAN itself, and pixels that belong to no dense color group are reported
@@ -87,8 +117,10 @@ def dbscanColors(src: np.ndarray, eps: float, minSamples: int = 4) -> Clusters:
 
     Args:
         src: 8-bit BGR image.
-        eps: Maximum Lab color distance between two pixels in the same neighborhood.
+        eps: Maximum color distance between two pixels in the same neighborhood, in 8-bit Lab units (or Oklab
+            scaled by 255, which has about the same range).
         minSamples: Minimum number of pixels in a neighborhood for a core point.
+        space: ``"lab"`` (default) or ``"oklab"``, a more uniform perceptual space (see :func:`toOklab`).
 
     Returns:
         :class:`Clusters` ``(maps, centers)`` as for :func:`kmeansColors`: ``maps`` holds the labels
@@ -97,8 +129,8 @@ def dbscanColors(src: np.ndarray, eps: float, minSamples: int = 4) -> Clusters:
 
     Raises:
         ImportError: If scikit-learn is not installed.
-        ValueError: If ``src`` is not an 8-bit BGR image or is empty, ``eps`` is not positive, or ``minSamples``
-            is below 1.
+        ValueError: If ``src`` is not an 8-bit BGR image or is empty, ``eps`` is not positive, ``minSamples``
+            is below 1, or ``space`` is unknown.
     """
     if src.dtype != np.uint8:
         raise ValueError(f"src must be an 8-bit (uint8) image, got dtype {src.dtype}")
@@ -107,9 +139,10 @@ def dbscanColors(src: np.ndarray, eps: float, minSamples: int = 4) -> Clusters:
     check_finite("eps", eps, positive=True)
     if minSamples < 1:
         raise ValueError(f"minSamples must be at least 1, got {minSamples}")
+    _check_space(space)
     cluster = _sklearn_cluster("dbscanColors")
-    lab = cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3)
-    labels: np.ndarray = cluster.DBSCAN(eps=eps, min_samples=minSamples).fit(lab).labels_
+    data = cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3) if space == "lab" else _to_space(src, space)
+    labels: np.ndarray = cluster.DBSCAN(eps=eps, min_samples=minSamples).fit(data).labels_
     maps = labels.astype(np.int32).reshape(src.shape[:2])
     count = int(np.max(maps)) + 1
     return Clusters(maps, _mean_colors(src, maps, count).reshape(count, 3))
@@ -207,13 +240,15 @@ def kmeansColors(
     sampleSize: int = 20000,
     seed: int = 0,
     maxIter: int = 30,
+    *,
+    space: ColorSpace = "lab",
 ) -> Clusters:
     """Cluster the pixel colors of an image into ``k`` groups with k-means (``cv.kmeans``).
 
-    Takes care of the ``cv.kmeans`` boilerplate (reshaping, float conversion, criteria), clusters in the Lab color
-    space so that groups match perceived colors, and is **deterministic**: the result depends only on ``seed``,
-    without changing OpenCV's global random state. Large images are fitted on a random sample of pixels, then every
-    pixel is assigned to the nearest center.
+    Takes care of the ``cv.kmeans`` boilerplate (reshaping, float conversion, criteria), clusters in the Lab (or
+    Oklab) color space so that groups match perceived colors, and is **deterministic**: the result depends only on
+    ``seed``, without changing OpenCV's global random state. Large images are fitted on a random sample of pixels,
+    then every pixel is assigned to the nearest center.
 
     Args:
         src: 8-bit grayscale or BGR image.
@@ -221,6 +256,8 @@ def kmeansColors(
         sampleSize: Number of pixels used to fit the centers.
         seed: Seed for the initial centers and the sampling.
         maxIter: Maximum number of k-means iterations.
+        space: Color space of the clustering for BGR images: ``"lab"`` (default) or ``"oklab"``, which is more
+            uniform for saturated colors and blues (see :func:`toOklab`). Ignored for grayscale.
 
     Returns:
         :class:`Clusters` ``(maps, centers)``: ``maps`` has shape ``src.shape[:2]`` with labels ``0 .. k-1``;
@@ -228,9 +265,10 @@ def kmeansColors(
 
     Raises:
         ValueError: If ``src`` is not an 8-bit grayscale or BGR image or is empty, ``k`` is not between 1 and the
-            pixel count, ``sampleSize`` is below ``k``, or ``maxIter`` is below 1.
+            pixel count, ``sampleSize`` is below ``k``, ``maxIter`` is below 1, or ``space`` is unknown.
     """
     channels = _check_gray_or_bgr(src)
+    _check_space(space)
     pixel_count = src.shape[0] * src.shape[1]
     if not 1 <= k <= pixel_count:
         raise ValueError(f"k must be between 1 and the number of pixels ({pixel_count}), got {k}")
@@ -239,8 +277,7 @@ def kmeansColors(
     if maxIter < 1:
         raise ValueError(f"maxIter must be at least 1, got {maxIter}")
 
-    space = src if channels == 1 else cv2.cvtColor(src, cv2.COLOR_BGR2LAB)
-    data = space.reshape(-1, channels).astype(np.float32)
+    data = src.reshape(-1, 1).astype(np.float32) if channels == 1 else _to_space(src, space)
     rng = np.random.default_rng(seed)
     sample = data if len(data) <= sampleSize else data[rng.choice(len(data), size=sampleSize, replace=False)]
 
@@ -250,14 +287,12 @@ def kmeansColors(
     _, _, centers = cv2.kmeans(sample, k, labels, criteria, 1, cv2.KMEANS_USE_INITIAL_LABELS)
 
     maps = _nearest(data, centers).astype(np.int32).reshape(src.shape[:2])
-    colors = np.clip(np.rint(centers), 0, 255).astype(np.uint8)
-    if channels == 3:
-        colors = np.asarray(cv2.cvtColor(colors.reshape(-1, 1, 3), cv2.COLOR_LAB2BGR), dtype=np.uint8).reshape(-1, 3)
+    colors = np.clip(np.rint(centers), 0, 255).astype(np.uint8) if channels == 1 else _from_space(centers, space)
     return Clusters(maps, colors)
 
 
 def dominantColors(
-    src: np.ndarray, k: int = 5, sampleSize: int = 20000, seed: int = 0
+    src: np.ndarray, k: int = 5, sampleSize: int = 20000, seed: int = 0, *, space: ColorSpace = "lab"
 ) -> list[tuple[tuple[int, ...], float]]:
     """Find the ``k`` most common colors of an image (a color palette), most common first.
 
@@ -266,6 +301,7 @@ def dominantColors(
         k: Number of colors to find.
         sampleSize: Number of pixels used to fit the colors (see :func:`kmeansColors`).
         seed: Seed, for reproducible results.
+        space: ``"lab"`` (default) or ``"oklab"``, as for :func:`kmeansColors`.
 
     Returns:
         A list of ``(color, ratio)`` pairs sorted by ``ratio``, where ``color`` is a BGR tuple (or a 1-tuple for
@@ -274,20 +310,24 @@ def dominantColors(
     Raises:
         ValueError: As for :func:`kmeansColors`.
     """
-    maps, centers = kmeansColors(src, k, sampleSize=sampleSize, seed=seed)
+    maps, centers = kmeansColors(src, k, sampleSize=sampleSize, seed=seed, space=space)
     counts = np.bincount(maps.ravel(), minlength=k)
     order = np.argsort(-counts, kind="stable")
     total = float(counts.sum())
     return [(tuple(int(c) for c in centers[i]), counts[i] / total) for i in order if counts[i] > 0]
 
 
-def colorQuantize(src: np.ndarray, k: int, sampleSize: int = 20000, seed: int = 0) -> np.ndarray:
+def colorQuantize(
+    src: np.ndarray, k: int, sampleSize: int = 20000, seed: int = 0, *, space: ColorSpace = "lab"
+) -> np.ndarray:
     """Reduce an image to ``k`` colors (posterize), using the colors found by :func:`kmeansColors`.
+
+    ``space`` (``"lab"`` or ``"oklab"``) is the color space of the clustering, as for :func:`kmeansColors`.
 
     Raises:
         ValueError: As for :func:`kmeansColors`.
     """
-    maps, centers = kmeansColors(src, k, sampleSize=sampleSize, seed=seed)
+    maps, centers = kmeansColors(src, k, sampleSize=sampleSize, seed=seed, space=space)
     dst: np.ndarray = centers[maps].reshape(src.shape)
     return dst
 
@@ -298,6 +338,8 @@ def meanShiftColors(
     quantile: float = 0.2,
     sampleSize: int = 2000,
     seed: int = 0,
+    *,
+    space: ColorSpace = "lab",
 ) -> Clusters:
     """Cluster the pixel colors with mean shift, which finds the number of colors by itself.
 
@@ -307,11 +349,12 @@ def meanShiftColors(
 
     Args:
         src: 8-bit BGR image.
-        bandwidth: Kernel size in Lab units; larger values merge more colors. By default it is estimated from the
-            image with ``sklearn.cluster.estimate_bandwidth``.
+        bandwidth: Kernel size in 8-bit Lab units (or Oklab scaled by 255); larger values merge more colors. By
+            default it is estimated from the image with ``sklearn.cluster.estimate_bandwidth``.
         quantile: Used to estimate ``bandwidth`` when it is not given; larger values give fewer colors.
         sampleSize: Number of pixels used to fit the centers.
         seed: Seed for the sampling.
+        space: ``"lab"`` (default) or ``"oklab"``, as for :func:`kmeansColors`.
 
     Returns:
         :class:`Clusters` ``(maps, centers)`` as for :func:`kmeansColors`; ``len(centers)`` is the number of
@@ -320,7 +363,7 @@ def meanShiftColors(
     Raises:
         ImportError: If scikit-learn is not installed.
         ValueError: If ``src`` is not an 8-bit BGR image or is empty, ``bandwidth`` is not positive, or
-            ``quantile`` is outside ``(0, 1]``.
+            ``quantile`` is outside ``(0, 1]``, or ``space`` is unknown.
     """
     if src.dtype != np.uint8:
         raise ValueError(f"src must be an 8-bit (uint8) image, got dtype {src.dtype}")
@@ -330,9 +373,10 @@ def meanShiftColors(
         check_finite("bandwidth", bandwidth, positive=True)
     if not 0.0 < quantile <= 1.0:
         raise ValueError(f"quantile must be in (0, 1], got {quantile}")
+    _check_space(space)
     cluster = _sklearn_cluster("meanShiftColors")
 
-    data = cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+    data = _to_space(src, space)
     rng = np.random.default_rng(seed)
     sample = data if len(data) <= sampleSize else data[rng.choice(len(data), size=sampleSize, replace=False)]
     if bandwidth is None:
@@ -343,6 +387,4 @@ def meanShiftColors(
     centers = model.cluster_centers_.astype(np.float32)
 
     maps = _nearest(data, centers).astype(np.int32).reshape(src.shape[:2])
-    lab = np.clip(np.rint(centers), 0, 255).astype(np.uint8).reshape(-1, 1, 3)
-    colors = np.asarray(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), dtype=np.uint8).reshape(-1, 3)
-    return Clusters(maps, colors)
+    return Clusters(maps, _from_space(centers, space))

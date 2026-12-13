@@ -20,7 +20,7 @@ from .augment import (
     vignette,
 )
 from .binary import binarize, morphology
-from .color import bgrToHex, distinctColors, flattenAlpha, hexToBGR, toBGR, toBGRA, toGray
+from .color import bgrToHex, distinctColors, flattenAlpha, fromOklab, hexToBGR, toBGR, toBGRA, toGray, toOklab
 from .contour import (
     ContourStats,
     approxContour,
@@ -62,7 +62,14 @@ from .draw import (
 )
 from .edges import autoCanny
 from .enhance import equalizeHistEx, pixelate, unsharpMask
-from .features import FeatureMatches, alignImages, matchFeatures
+from .features import (
+    FeatureMatches,
+    alignImages,
+    availableFeatureDetectors,
+    createFeatureDetector,
+    createLightGlueMatcher,
+    matchFeatures,
+)
 from .geometry import cropRotatedRect, deskew, fourPointTransform, transformPoints, translate
 from .mask import (
     applyMask,
@@ -191,6 +198,7 @@ __all__ = [
     "asContour",
     "autoCanny",
     "autoContrast",
+    "availableFeatureDetectors",
     "bgrToHex",
     "binarize",
     "blendColors",
@@ -211,6 +219,8 @@ __all__ = [
     "contourStats",
     "contoursToMask",
     "contrastScore",
+    "createFeatureDetector",
+    "createLightGlueMatcher",
     "cropContour",
     "cropRotatedRect",
     "cutMix",
@@ -261,6 +271,7 @@ __all__ = [
     "flattenAlpha",
     "floodFillEx",
     "fourPointTransform",
+    "fromOklab",
     "grabCutEx",
     "gradientPalette",
     "hashDistance",
@@ -339,6 +350,7 @@ __all__ = [
     "toBGR",
     "toBGRA",
     "toGray",
+    "toOklab",
     "transformPoints",
     "translate",
     "trimap",
