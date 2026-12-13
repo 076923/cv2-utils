@@ -32,6 +32,15 @@ OpenCV 5.1 support and its new features, faster segmentation and measurement, an
 - `intensityProfile` converted the whole image to float64 on every call; a long profile on a 1080p image is about 16 times faster.
 - `TrackerEx` with a model-backed tracker (DaSiamRPN, Nano, Vit, GOTURN) whose model file is missing raises `FileNotFoundError` naming the keyword instead of a `cv2.error`.
 - The `watershedEx` and `splitTouching` docstrings no longer promise a one-pixel gap between every pair of touching labels.
+- `grabCutEx` read a mask of `cv.GC_*` codes the wrong way round (1 as sure background). A mask with only values 0..3 and at least one 2 or 3, such as an earlier `cv.grabCut` result, is now used as OpenCV codes; binary masks behave as before. A whole-image `rect` on an image smaller than 3x3 raises `ValueError` instead of an OpenCV assertion.
+- `watershedEx` and `splitTouching` with `minDistance` merged peaks up to twice `minDistance` apart into one seed.
+- `maskCoverage` returned a non-zero value for a box entirely left of or above the image.
+- `convertImageFormat` and `convertImages` failed on 64-bit float images written to EXR or HDR; they are now written as 32-bit floats.
+- `imreadCached` kept a failed read in its cache until the file changed.
+- `formatBytes` printed `"1000.0 KB"` instead of `"1.0 MB"` for values that round up to the next unit.
+- `cutout` made 0/1 integer masks almost fully transparent; they are now binary like everywhere else.
+- `huMomentsEx` and `matchShapesEx` read a 2-pixel-wide `uint8` mask as a list of points.
+- The `frameDifference` docstring now says that pixels must change by more than `threshold`.
 
 ## [1.1.0] - 2026-11-15
 

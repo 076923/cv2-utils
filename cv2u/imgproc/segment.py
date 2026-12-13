@@ -62,9 +62,11 @@ def grabCutEx(
     Args:
         src: 8-bit grayscale, BGR or BGRA image (converted to BGR for GrabCut).
         rect: ``(x, y, w, h)`` box around the object; everything outside is sure background.
-        mask: Rough mask of the shape ``src.shape[:2]``. ``0`` is probable background and nonzero is probable
-            foreground (bool, 0/1 and 0/255 masks all work). A mask that also contains other values uses the
-            ``cv.GC_*`` codes for scribbles: ``1`` is sure background and ``3`` sure foreground.
+        mask: Rough mask of the shape ``src.shape[:2]``. A binary mask (bool, 0/1 or 0/255): ``0`` is probable
+            background and nonzero is probable foreground. A mask of ``cv.GC_*`` codes (only values 0..3, with at
+            least one ``2`` or ``3``), e.g. an earlier ``cv.grabCut`` result with your scribbles, is used as it is:
+            ``cv.GC_BGD`` (0) sure background, ``cv.GC_FGD`` (1) sure foreground, ``cv.GC_PR_BGD`` (2) and
+            ``cv.GC_PR_FGD`` (3) probable background and foreground.
         iterations: GrabCut iterations.
 
     Returns:
@@ -91,7 +93,11 @@ def grabCutEx(
             raise ValueError(f"rect must be a positive box inside the {width}x{height} image, got {rect!r}")
         if w == width and h == height:
             # GrabCut needs some sure background; with no margin it asserts. Shrink the box by one pixel.
-            x, y, w, h = 1, 1, max(1, width - 2), max(1, height - 2)
+            if width < 3 or height < 3:
+                raise ValueError(
+                    f"a rect covering the whole image needs an image of at least 3x3, got {width}x{height}"
+                )
+            x, y, w, h = 1, 1, width - 2, height - 2
         gc_mask = np.zeros((height, width), np.uint8)
         cv2.grabCut(bgr, gc_mask, (x, y, w, h), bgd, fgd, iterations, cv2.GC_INIT_WITH_RECT)
     else:
@@ -99,10 +105,17 @@ def grabCutEx(
         if mask.ndim != 2 or mask.shape != (height, width):
             raise ValueError(f"mask must have the shape {(height, width)}, got {mask.shape}")
         values = np.asarray(mask)
-        gc_mask = np.where(values != 0, cv2.GC_PR_FGD, cv2.GC_PR_BGD).astype(np.uint8)
-        if mask.dtype != bool and values.max() > 1:  # a 0/1 mask is binary; otherwise 1 and 3 are scribble codes
-            gc_mask[values == 1] = cv2.GC_BGD
-            gc_mask[values == 3] = cv2.GC_FGD
+        is_gc = (
+            mask.dtype != bool
+            and np.issubdtype(values.dtype, np.integer)
+            and int(values.min()) >= 0
+            and int(values.max()) <= 3
+            and bool(((values == cv2.GC_PR_BGD) | (values == cv2.GC_PR_FGD)).any())
+        )
+        if is_gc:
+            gc_mask = values.astype(np.uint8)
+        else:
+            gc_mask = np.where(values != 0, cv2.GC_PR_FGD, cv2.GC_PR_BGD).astype(np.uint8)
         if not (gc_mask == cv2.GC_PR_FGD).any() and not (gc_mask == cv2.GC_FGD).any():
             return np.zeros((height, width), np.uint8)  # nothing marked as foreground
         if not (gc_mask == cv2.GC_PR_BGD).any() and not (gc_mask == cv2.GC_BGD).any():
@@ -126,7 +139,10 @@ def _distance_markers(fg: np.ndarray, minDistance: float, threshold: float) -> n
         local_max = cv2.dilate(dist, kernel)
         seeds &= np.asarray(dist >= local_max - 1e-6, dtype=np.uint8)
         # Grow the seeds back so that one object gives one connected seed instead of a cluster of isolated peaks.
-        seeds = cv2.dilate(seeds, kernel) & np.asarray(dist >= threshold * peak, dtype=np.uint8)
+        # Half the window: peaks more than minDistance apart must not merge.
+        half = 2 * max(1, round(minDistance / 2)) + 1
+        grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (half, half))
+        seeds = cv2.dilate(seeds, grow) & np.asarray(dist >= threshold * peak, dtype=np.uint8)
     _, markers = cv2.connectedComponents(seeds, connectivity=8)
     return np.asarray(markers, dtype=np.int32)
 
@@ -694,7 +710,9 @@ def maskCoverage(mask: np.ndarray, roi: Sequence[int] | None = None) -> float:
         if w < 1 or h < 1:
             raise ValueError(f"roi must have a positive size, got {roi!r}")
         height, width = fg.shape
-        fg = fg[max(y, 0) : min(y + h, height), max(x, 0) : min(x + w, width)]
+        y0, y1 = min(max(y, 0), height), min(max(y + h, 0), height)
+        x0, x1 = min(max(x, 0), width), min(max(x + w, 0), width)
+        fg = fg[y0:y1, x0:x1]
         if fg.size == 0:
             return 0.0
     return float(np.count_nonzero(fg)) / float(fg.size)

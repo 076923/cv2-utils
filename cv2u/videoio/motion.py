@@ -282,7 +282,7 @@ def frameDifference(prev: np.ndarray, next: np.ndarray, threshold: float = 25, *
     Args:
         prev: First frame (grayscale, BGR or BGRA).
         next: Second frame of the same size.
-        threshold: Minimum gray-level difference (0..255) counted as motion.
+        threshold: Gray-level difference (0..255); pixels that change by more than this count as motion.
         blur: Odd Gaussian kernel size applied before differencing (``0`` for none) to suppress sensor noise.
 
     Returns:

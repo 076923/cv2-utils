@@ -242,3 +242,20 @@ def test_convertImageFormat_scales_16bit_and_float_to_8bit_for_8bit_formats(tmp_
     assert out.dtype == np.uint8 and abs(int(out[4, 4]) - 128) <= 2
     assert convertImageFormat(srcf, tmp_path / "float.pfm")
     assert imreadEx(tmp_path / "float.pfm", cv2.IMREAD_UNCHANGED).dtype == np.float32  # PFM keeps floats
+
+
+def test_convert_image_format_float64_to_exr(tmp_path, monkeypatch):
+    from cv2u.imgcodecs import meta
+
+    written = {}
+
+    def fake_write(filename, img, params=None, makeDirs=False):
+        written["dtype"] = img.dtype
+        return True
+
+    monkeypatch.setattr(meta, "imwriteEx", fake_write)
+    monkeypatch.setattr(meta, "imreadOriented", lambda path, flags: np.ones((4, 4), np.float64))
+    assert meta.convertImageFormat(tmp_path / "depth.tif", tmp_path / "depth.exr")
+    assert written["dtype"] == np.float32
+    assert meta.convertImageFormat(tmp_path / "depth.tif", tmp_path / "copy.tiff")
+    assert written["dtype"] == np.float64  # TIFF keeps 64-bit floats

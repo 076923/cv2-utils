@@ -62,7 +62,12 @@ def _point(point: ArrayLike, name: str) -> tuple[float, float]:
 
 
 def _is_contour(array: np.ndarray) -> bool:
-    """Whether an array is a point list ``(N, 2)`` / ``(N, 1, 2)`` rather than an image."""
+    """Whether an array is a point list ``(N, 2)`` / ``(N, 1, 2)`` rather than an image.
+
+    ``uint8`` and ``bool`` arrays are always images (masks), so a 2-pixel-wide mask is not read as points.
+    """
+    if array.dtype == np.uint8 or array.dtype == bool:
+        return False
     return (array.ndim == 3 and array.shape[1] == 1 and array.shape[2] == 2) or (
         array.ndim == 2 and array.shape[1] == 2
     )

@@ -275,3 +275,13 @@ def test_stack_errors():
         stackImages([a, np.ones((2, 6, 3), np.uint8)])
     with pytest.raises(ValueError, match="batch"):
         unstackImages(np.zeros((4, 6), np.uint8))
+
+
+def test_imread_cached_does_not_keep_failed_reads(tmp_path):
+    from cv2u.imgcodecs.batch import _cached_read
+
+    clearImageCache()
+    path = tmp_path / "late.png"
+    path.write_bytes(b"not a png yet")
+    assert imreadCached(path) is None
+    assert _cached_read.cache_info().currsize == 0
