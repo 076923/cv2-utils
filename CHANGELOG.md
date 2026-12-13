@@ -4,6 +4,44 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-13
+
+OpenCV 5.1 support and its new features, faster segmentation and measurement, and more regression tests. 7 new APIs
+(351 -> 358). No breaking changes.
+
+### Added
+
+- `toOklab`, `fromOklab` (`imgproc`): BGR to and from the perceptual Oklab space as float32, with `cv.COLOR_BGR2Oklab` on OpenCV 5.1 and a NumPy implementation of the published formulas on older versions.
+- `createFeatureDetector`, `availableFeatureDetectors` (`imgproc`): ORB, SIFT, AKAZE, BRISK, KAZE, or OpenCV 5.1's learned ALIKED and DISK detectors from an ONNX model, by name, with keyword options and a missing-file check; the list of what the installed OpenCV provides.
+- `createLightGlueMatcher` (`imgproc`): OpenCV 5.1's LightGlue matcher from its ONNX model, for ALIKED or DISK features.
+- `MultiCapture`, `waitAnyFrames` (`videoio`): read several cameras or files together, synchronized (grab all, then retrieve) or whichever is ready, with `cv.VideoCapture.waitAny` where the backend supports it.
+- Golden-image tests for `flowToColor`, `drawFlow`, `trimap`, `maskOutline`, `splitTouching` and `MotionAccumulator`, and benchmarks and overhead guards for the 1.1.0 APIs.
+- README pictures for segmentation, measurement and motion (`tools/make_examples.py`).
+
+### Changed
+
+- OpenCV 5.1 support: the typing stub is generated from OpenCV 5.1 and CI tests it.
+- `matchFeatures`, `alignImages` and `stitchPair` accept a detector object as `method` and a keyword-only `matcher=` (any `cv.DescriptorMatcher` with the ratio test, or LightGlue). The matcher norm follows the detector's `defaultNorm()`.
+- `colorDistance` and `nearestColor` accept `space="oklab"`; `kmeansColors`, `dominantColors`, `colorQuantize`, `meanShiftColors` and `dbscanColors` take a keyword-only `space="lab"|"oklab"`.
+- `TrackerEx` and `MultiTrackerEx` accept `pathlib.Path` model paths, e.g. `TrackerEx("DaSiamRPN", model=..., kernel_cls1=..., kernel_r1=...)`.
+- `splitTouching` is about 35 times faster on large blobs (a 1000x1000 mask of 300 px discs: 9.5 s to 0.25 s), with the same labels. `connectedComponentsEx` builds its masks faster.
+
+### Fixed
+
+- `loadModel` tests no longer assume `cv.dnn.readNetFromTensorflow`, which OpenCV 5.1 removed.
+- `intensityProfile` converted the whole image to float64 on every call; a long profile on a 1080p image is about 16 times faster.
+- `TrackerEx` with a model-backed tracker (DaSiamRPN, Nano, Vit, GOTURN) whose model file is missing raises `FileNotFoundError` naming the keyword instead of a `cv2.error`.
+- The `watershedEx` and `splitTouching` docstrings no longer promise a one-pixel gap between every pair of touching labels.
+- `grabCutEx` read a mask of `cv.GC_*` codes the wrong way round (1 as sure background). A mask with only values 0..3 and at least one 2 or 3, such as an earlier `cv.grabCut` result, is now used as OpenCV codes; binary masks behave as before. A whole-image `rect` on an image smaller than 3x3 raises `ValueError` instead of an OpenCV assertion.
+- `watershedEx` and `splitTouching` with `minDistance` merged peaks up to twice `minDistance` apart into one seed.
+- `maskCoverage` returned a non-zero value for a box entirely left of or above the image.
+- `convertImageFormat` and `convertImages` failed on 64-bit float images written to EXR or HDR; they are now written as 32-bit floats.
+- `imreadCached` kept a failed read in its cache until the file changed.
+- `formatBytes` printed `"1000.0 KB"` instead of `"1.0 MB"` for values that round up to the next unit.
+- `cutout` made 0/1 integer masks almost fully transparent; they are now binary like everywhere else.
+- `huMomentsEx` and `matchShapesEx` read a 2-pixel-wide `uint8` mask as a list of points.
+- The `frameDifference` docstring now says that pixels must change by more than `threshold`.
+
 ## [1.1.0] - 2026-11-15
 
 54 new APIs (297 -> 351) in four areas: tracking and motion, segmentation and mask editing, measurement and shape

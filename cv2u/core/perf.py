@@ -291,7 +291,7 @@ def formatBytes(n: float, *, binary: bool = False, precision: int = 1) -> str:
     base = 1024.0 if binary else 1000.0
     value = float(n)
     index = 0
-    while value >= base and index < len(_UNITS) - 1:
+    while index < len(_UNITS) - 1 and (value >= base or (index > 0 and round(value, precision) >= base)):
         value /= base
         index += 1
     if index == 0:

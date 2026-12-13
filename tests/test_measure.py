@@ -457,3 +457,11 @@ def test_measureLength_and_measureArea():
         measureLength((0, 0), (1, float("nan")), scale)
     with pytest.raises(ValueError, match="contour"):
         measureArea([[0, 0], [1, 1]], scale)
+
+
+def test_huMomentsEx_two_pixel_wide_mask_is_an_image():
+    mask = np.zeros((20, 2), np.uint8)
+    mask[5:15] = 255
+    np.testing.assert_allclose(huMomentsEx(mask), huMomentsEx(np.ascontiguousarray(mask.astype(bool))))
+    contour = np.array([[0, 0], [5, 0], [5, 5], [0, 5]], np.int32)
+    assert huMomentsEx(contour).shape == (7,)  # integer point lists are still contours

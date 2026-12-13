@@ -2,6 +2,7 @@
 a motion heat map accumulator."""
 
 import math
+import os
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
@@ -38,6 +39,9 @@ Box = tuple[int, int, int, int]
 PointFlow = tuple[np.ndarray, np.ndarray]
 """``(points, status)`` of :func:`sparseFlow`: ``(N, 2)`` float32 positions and an ``(N,)`` bool status."""
 _TRACKER_NAMES = ("CSRT", "KCF", "MIL", "Nano", "Vit", "DaSiamRPN", "GOTURN", "MOSSE", "Boosting", "MedianFlow", "TLD")
+# Params fields whose default ends like this name a model file (DaSiamRPN model/kernel_cls1/kernel_r1, Nano
+# backbone/neckhead, Vit net, GOTURN modelTxt/modelBin).
+_MODEL_EXTENSIONS = (".onnx", ".prototxt", ".caffemodel", ".t7", ".pb")
 
 
 # --- validation ----------------------------------------------------------------------------
@@ -88,19 +92,33 @@ def _create_tracker(name: str, params: dict[str, Any]) -> Any:
     factory = getattr(cv2, f"Tracker{name}_create", None) or getattr(cls, "create", None)
     if factory is None:
         raise RuntimeError(f"Tracker{name} is not available in this OpenCV build; available: {_available_trackers()}")
-    if not params:
-        return factory()
     params_cls = getattr(cv2, f"Tracker{name}_Params", None)
     if params_cls is None:
-        raise ValueError(f"Tracker{name} takes no parameters, got {sorted(params)}")
+        if params:
+            raise ValueError(f"Tracker{name} takes no parameters, got {sorted(params)}")
+        return factory()
     options = params_cls()
+    model_fields = [
+        key
+        for key in dir(options)
+        if key[0] != "_"
+        and isinstance(getattr(options, key), str)
+        and getattr(options, key).endswith(_MODEL_EXTENSIONS)
+    ]
     for key, value in params.items():
         if not hasattr(options, key):
             raise ValueError(
                 f"unknown Tracker{name} parameter {key!r}; known: {[a for a in dir(options) if a[0] != '_']}"
             )
-        setattr(options, key, value)
-    return factory(options)
+        setattr(options, key, os.fspath(value) if isinstance(value, os.PathLike) else value)
+    for key in model_fields:
+        path = getattr(options, key)
+        if not os.path.isfile(path):
+            keywords = ", ".join(f"{field}=..." for field in model_fields)
+            raise FileNotFoundError(
+                f"Tracker{name} model file not found: {key}={path!r}; pass the paths as TrackerEx({name!r}, {keywords})"
+            )
+    return factory(options) if params else factory()
 
 
 class TrackerEx:
@@ -111,14 +129,31 @@ class TrackerEx:
     float boxes. This class resolves the factory, keeps the last box, converts it to ints and yields ``None`` when
     the target is lost.
 
+    The model-backed trackers (DaSiamRPN, Nano, Vit, GOTURN) take their ONNX/Caffe files as keyword parameters,
+    as ``str`` or ``pathlib.Path``; the files are checked up front, so a missing one raises ``FileNotFoundError``
+    naming the keyword instead of a C++ error from ``cv.dnn``:
+
+    ```python
+    tracker = TrackerEx(
+        "DaSiamRPN",
+        model="dasiamrpn_model.onnx",
+        kernel_cls1="dasiamrpn_kernel_cls1.onnx",
+        kernel_r1="dasiamrpn_kernel_r1.onnx",
+    )
+    ```
+
     Args:
         name: Tracker name without the ``Tracker`` prefix: ``"CSRT"``, ``"KCF"``, ``"MIL"``, ``"Nano"``, ``"Vit"``,
             ``"DaSiamRPN"``...
-        **params: Fields of ``cv.Tracker<name>_Params`` (e.g. ``samplerSearchWinSize=30`` for MIL).
+        **params: Fields of ``cv.Tracker<name>_Params`` (e.g. ``samplerSearchWinSize=30`` for MIL;
+            ``model``, ``kernel_cls1``, ``kernel_r1``, ``backend``, ``target`` for DaSiamRPN; ``backbone`` and
+            ``neckhead`` for Nano; ``net`` for Vit). Model files left out default to OpenCV's file names in the
+            current folder.
 
     Raises:
         RuntimeError: If the tracker is not available in the installed OpenCV (the message lists the available ones).
         ValueError: If a parameter name is unknown.
+        FileNotFoundError: If a model file of a model-backed tracker does not exist.
     """
 
     def __init__(self, name: str = "MIL", **params: Any) -> None:
@@ -247,7 +282,7 @@ def frameDifference(prev: np.ndarray, next: np.ndarray, threshold: float = 25, *
     Args:
         prev: First frame (grayscale, BGR or BGRA).
         next: Second frame of the same size.
-        threshold: Minimum gray-level difference (0..255) counted as motion.
+        threshold: Gray-level difference (0..255); pixels that change by more than this count as motion.
         blur: Odd Gaussian kernel size applied before differencing (``0`` for none) to suppress sensor noise.
 
     Returns:
