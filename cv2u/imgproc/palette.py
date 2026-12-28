@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from .._validate import check_finite
-from .color import hexToBGR
+from .color import _bgr_to_oklab, hexToBGR
 from .draw import _luminance
 
 __all__ = [
@@ -172,14 +172,17 @@ def invertColor(color: Sequence[float]) -> Color:
 
 
 def colorDistance(a: Sequence[float], b: Sequence[float], space: str = "lab") -> float:
-    """Distance between two BGR colors: CIE76 ΔE in Lab (how different they look) or Euclidean in BGR.
+    """Distance between two BGR colors: CIE76 ΔE in Lab, ΔE in Oklab (how different they look) or Euclidean in BGR.
 
     In Lab a ΔE of about 2 is the smallest difference most people notice, and 100 separates black from white.
+    Oklab (``space="oklab"``) is a newer perceptual space that is more uniform for saturated colors and blues; its
+    distances are on a 0-1 scale (1 separates black from white, about 0.02 is just noticeable).
 
     Args:
         a: First BGR color.
         b: Second BGR color.
-        space: ``"lab"`` for CIE76 ΔE (perceptual) or ``"bgr"`` for plain Euclidean distance in ``[0, 441]``.
+        space: ``"lab"`` for CIE76 ΔE (perceptual), ``"oklab"`` for the Euclidean distance in Oklab (perceptual,
+            see :func:`toOklab`) or ``"bgr"`` for plain Euclidean distance in ``[0, 441]``.
 
     Raises:
         ValueError: If a color is not a BGR color in ``[0, 255]`` or ``space`` is unknown.
@@ -188,9 +191,12 @@ def colorDistance(a: Sequence[float], b: Sequence[float], space: str = "lab") ->
     if space == "lab":
         la, lb = _convert(ca, cv2.COLOR_BGR2Lab), _convert(cb, cv2.COLOR_BGR2Lab)
         return float(np.linalg.norm(la - lb))
+    if space == "oklab":
+        table = _oklab_table(np.array([ca, cb], dtype=np.uint8))
+        return float(np.linalg.norm(table[0].astype(np.float64) - table[1]))
     if space == "bgr":
         return float(np.linalg.norm(np.subtract(ca, cb, dtype=np.float64)))
-    raise ValueError(f"space must be 'lab' or 'bgr', got {space!r}")
+    raise ValueError(f"space must be 'lab', 'oklab' or 'bgr', got {space!r}")
 
 
 def _lab_table(colors: np.ndarray) -> np.ndarray:
@@ -199,29 +205,35 @@ def _lab_table(colors: np.ndarray) -> np.ndarray:
     return lab.reshape(-1, 3)
 
 
+def _oklab_table(colors: np.ndarray) -> np.ndarray:
+    """Oklab values of an ``(N, 3)`` 8-bit BGR array, as float32 ``(N, 3)``."""
+    return _bgr_to_oklab(colors.reshape(-1, 3).astype(np.float32) / 255.0)
+
+
 def nearestColor(color: Sequence[float], palette: Sequence[Sequence[float]] | np.ndarray, space: str = "lab") -> int:
     """Index of the palette color closest to ``color`` (CIE76 in Lab by default), e.g. to snap to a color legend.
 
     Args:
         color: BGR color.
         palette: BGR colors, as a sequence of tuples or an array of shape ``(N, 3)``.
-        space: ``"lab"`` or ``"bgr"``, as for :func:`colorDistance`.
+        space: ``"lab"``, ``"oklab"`` or ``"bgr"``, as for :func:`colorDistance`.
 
     Raises:
         ValueError: If ``color`` or a palette entry is not a BGR color in ``[0, 255]``, the palette is empty, or
             ``space`` is unknown.
     """
-    if space not in ("lab", "bgr"):
-        raise ValueError(f"space must be 'lab' or 'bgr', got {space!r}")
+    if space not in ("lab", "oklab", "bgr"):
+        raise ValueError(f"space must be 'lab', 'oklab' or 'bgr', got {space!r}")
     target = np.array(_color("color", color), dtype=np.float64)
     entries = np.asarray(palette, dtype=np.float64).reshape(-1, 3) if len(palette) else np.empty((0, 3))
     if entries.shape[0] == 0:
         raise ValueError("palette must not be empty")
     if not (np.all(np.isfinite(entries)) and np.all((entries >= 0) & (entries <= 255))):
         raise ValueError("palette must hold BGR colors with values in [0, 255]")
-    if space == "lab":
-        table = _lab_table(np.rint(entries).astype(np.uint8))
-        target = _lab_table(np.rint(target).astype(np.uint8)[None])[0]
+    if space != "bgr":
+        convert = _lab_table if space == "lab" else _oklab_table
+        table = convert(np.rint(entries).astype(np.uint8))
+        target = convert(np.rint(target).astype(np.uint8)[None])[0]
     else:
         table = entries
     return int(np.argmin(np.linalg.norm(table - target, axis=1)))

@@ -419,7 +419,7 @@ def test_loadModel_tensorflow_buffers_and_cuda(tmp_path, monkeypatch):
         captured["model"], captured["config"] = bytes(model), bytes(config)
         return FakeNet()
 
-    monkeypatch.setattr(cv2.dnn, "readNetFromTensorflow", fake_read)
+    monkeypatch.setattr(cv2.dnn, "readNetFromTensorflow", fake_read, raising=False)  # removed in OpenCV 5.1
     monkeypatch.setattr(cv2.dnn, "getAvailableTargets", lambda backend: [cv2.dnn.DNN_TARGET_CUDA])
     model, config = tmp_path / "m.pb", tmp_path / "m.pbtxt"
     model.write_bytes(b"pb")

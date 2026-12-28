@@ -238,6 +238,30 @@ with cv.Timer() as t:
 print(t)
 ```
 
+### Segmentation, measurement and motion
+
+| splitTouching |
+|:---:|
+| <img src="https://raw.githubusercontent.com/076923/cv2-utils/main/images/examples/segmentation-splitTouching.jpg" alt="splitTouching separates touching coins"> |
+
+| shapeDescriptors + feretDiameter | flowToColor + drawFlow |
+|:---:|:---:|
+| <img src="https://raw.githubusercontent.com/076923/cv2-utils/main/images/examples/measurement-shapes.jpg" alt="shapeDescriptors and feretDiameter"> | <img src="https://raw.githubusercontent.com/076923/cv2-utils/main/images/examples/motion-flow.jpg" alt="flowToColor and drawFlow"> |
+
+### OpenCV 5.1 features
+
+```python
+import cv2u as cv
+
+detector = cv.createFeatureDetector("ALIKED", "aliked.onnx")  # learned features (OpenCV 5.1)
+matcher = cv.createLightGlueMatcher("lightglue_aliked.onnx")
+aligned, M = cv.alignImages(photo, template, detector, matcher=matcher)
+
+palette = cv.dominantColors(img, 5, space="oklab")  # perceptual color space, also on OpenCV 4
+with cv.MultiCapture([0, 1]) as rig:
+    left, right = rig.readAll()  # grabbed together, then decoded
+```
+
 ### Documents and quality
 
 ```python
@@ -474,12 +498,14 @@ Full reference with parameters and exceptions: <https://076923.github.io/cv2-uti
 | `hexToBGR("#ff8800")`, `bgrToHex(color)` | Convert between hex colors and BGR tuples. |
 | `toGray(src)`, `toBGR(src)`, `toBGRA(src, alpha=None)` | Convert from any channel count; no error when the image is already in that format. |
 | `flattenAlpha(src, fill=(255, 255, 255))` | Composite a transparent image onto a color or image, e.g. before saving as JPEG. |
+| `toOklab(src)`, `fromOklab(src, dtype=np.uint8)` | BGR to and from the perceptual Oklab space (OpenCV 5.1 code, NumPy fallback on older versions). |
 | `findContoursEx(image, mode=cv.RETR_EXTERNAL, method=cv.CHAIN_APPROX_SIMPLE, minArea=0, sort=True)` | `cv.findContours` for any image, largest first, small ones dropped. |
 | `binarize(src, method="otsu", invert=False)` | Any image to a 0/255 mask: Otsu, adaptive, triangle or a fixed threshold. |
 | `morphology(src, op, ksize=3, shape="ellipse", iterations=1)` | `cv.morphologyEx` by name (`"open"`, `"close"`, ...) with the kernel built for you. |
 | `maskBoundingRect(mask)`, `applyMask(src, mask, fill=0)` | Box of the nonzero pixels; keep the masked pixels, fill the rest. |
 | `findLines(src, minLength=30, maxGap=10)`, `findCircles(src, minRadius=0, maxRadius=0)`, `findBlobs(src, minArea=10)` | Hough lines and circles and blob detection as plain `(N, 4)` / `(N, 3)` arrays. |
-| `matchFeatures(src, reference, method="ORB", ratio=0.75)`, `alignImages(src, reference, motion="homography")` | Keypoint matching with the ratio test; register one image onto another. |
+| `matchFeatures(src, reference, method="ORB", ratio=0.75, matcher=None)`, `alignImages(src, reference, motion="homography", matcher=None)` | Keypoint matching with the ratio test or LightGlue; register one image onto another. |
+| `createFeatureDetector(name, modelPath=None, **params)`, `createLightGlueMatcher(modelPath)`, `availableFeatureDetectors()` | ORB/SIFT/AKAZE/... or OpenCV 5.1's ALIKED and DISK by name; the LightGlue matcher; what the installed OpenCV provides. |
 | `fillHoles(mask, maxHoleArea=None)`, `removeSmallObjects(mask, minArea)` | Mask clean-up. |
 | `contourStats(contour)` | Area, perimeter, rect, center, aspect ratio, extent, solidity, circularity, equivalent diameter and orientation in one named tuple. |
 | `sortContours(contours, method="left-to-right")`, `filterContours(contours, minArea=0, ..., minCircularity=0)` | Reading order or size order; keep the shapes whose measurements are in range. |
@@ -549,6 +575,7 @@ Full reference with parameters and exceptions: <https://076923.github.io/cv2-uti
 | `VideoReader(source)` | `cv.VideoCapture` as a context manager and iterator with `width`, `height`, `fps`, `frameCount`, `read()`, `seek(index)`, `seekTime(seconds)` and `frames(step, start, end)`. Raises `OSError` if it cannot open. |
 | `VideoWriterEx(filename, fps, fourcc=None, isColor=None, makeDirs=False)` | `cv.VideoWriter` that infers codec, size and color mode from the first `write(frame)`; a context manager. |
 | `CameraStream(source, maxWait=5.0)` | Threaded camera reader whose `read()` always gives the latest frame (no stale buffer). |
+| `MultiCapture(sources)`, `waitAnyFrames(captures, timeout=None)` | Read several cameras or files together (grab all, then retrieve), or whichever frame is ready. |
 | `FPSCounter(window=30)` | `tick()` every frame; `fps` is the moving average. |
 | `frameToTime(index, fps)`, `timeToFrame(seconds, fps)`, `formatTimestamp(seconds, ms=True)` | Frame/time conversions and `HH:MM:SS.mmm` stamps. |
 | `extractFrames(source, outDir, step=1, start=0, end=None, ext=".jpg", prefix="frame_", digits=6, progress=None)` | Dump frames to numbered files. Returns the paths. |

@@ -52,7 +52,7 @@ jobs:
       # The re-export stub is generated from the first OpenCV 5 release; other names are typed as Any.
       - name: Check cv2u/_cv2_exports.pyi is up to date
         run: |
-          pip install "opencv-python==5.0.0.93"
+          pip install "opencv-python==5.1.0.95"
           python tools/generate_cv2_exports.py --check
 
   zizmor:

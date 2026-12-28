@@ -354,6 +354,8 @@ def _prepare_for_format(
     keeps_depth = ext in _FLOAT_FORMATS if np.issubdtype(img.dtype, np.floating) else ext in _UINT16_FORMATS
     if img.dtype != np.uint8 and not keeps_depth:
         img = to_uint8(img)
+    elif img.dtype == np.float64 and ext not in (".tif", ".tiff"):
+        img = img.astype(np.float32)  # the EXR, HDR and PFM encoders take 32-bit floats only
     params: list[int] = []
     if quality is not None and ext in _QUALITY_FLAGS:
         params = [_QUALITY_FLAGS[ext], int(quality)]

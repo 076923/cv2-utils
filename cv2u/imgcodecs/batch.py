@@ -310,9 +310,16 @@ def convertImages(
         return [t for t in pool.map(work, paths) if t is not None]
 
 
+class _ReadFailed(Exception):
+    """Raised inside the cache so that a failed read is not stored (lru_cache does not cache exceptions)."""
+
+
 @lru_cache(maxsize=64)
-def _cached_read(path: str, flags: int, _mtime_ns: int) -> np.ndarray | None:
-    return imreadEx(path, flags)
+def _cached_read(path: str, flags: int, _mtime_ns: int) -> np.ndarray:
+    image = imreadEx(path, flags)
+    if image is None:
+        raise _ReadFailed(path)
+    return image
 
 
 def imreadCached(filename: PathLike, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
@@ -334,8 +341,11 @@ def imreadCached(filename: PathLike, flags: int = cv2.IMREAD_COLOR) -> np.ndarra
         mtime = os.stat(path).st_mtime_ns
     except OSError:
         return None
-    image = _cached_read(path, flags, mtime)
-    return None if image is None else image.copy()
+    try:
+        image = _cached_read(path, flags, mtime)
+    except _ReadFailed:
+        return None
+    return image.copy()
 
 
 def clearImageCache() -> None:

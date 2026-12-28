@@ -192,6 +192,30 @@ with cv.Timer() as t:
 print(t)
 ```
 
+### Segmentation, measurement and motion
+
+| splitTouching |
+|:---:|
+| <img src="https://raw.githubusercontent.com/076923/cv2-utils/main/images/examples/segmentation-splitTouching.jpg" alt="splitTouching separates touching coins"> |
+
+| shapeDescriptors + feretDiameter | flowToColor + drawFlow |
+|:---:|:---:|
+| <img src="https://raw.githubusercontent.com/076923/cv2-utils/main/images/examples/measurement-shapes.jpg" alt="shapeDescriptors and feretDiameter"> | <img src="https://raw.githubusercontent.com/076923/cv2-utils/main/images/examples/motion-flow.jpg" alt="flowToColor and drawFlow"> |
+
+### OpenCV 5.1 features
+
+```python
+import cv2u as cv
+
+detector = cv.createFeatureDetector("ALIKED", "aliked.onnx")  # learned features (OpenCV 5.1)
+matcher = cv.createLightGlueMatcher("lightglue_aliked.onnx")
+aligned, M = cv.alignImages(photo, template, detector, matcher=matcher)
+
+palette = cv.dominantColors(img, 5, space="oklab")  # perceptual color space, also on OpenCV 4
+with cv.MultiCapture([0, 1]) as rig:
+    left, right = rig.readAll()  # grabbed together, then decoded
+```
+
 ### Documents and quality
 
 ```python

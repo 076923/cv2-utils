@@ -1,12 +1,12 @@
-"""Video reading and writing objects: a seekable frame reader, a lazy writer, a threaded camera stream and
-frame-rate helpers."""
+"""Video reading and writing objects: a seekable frame reader, a lazy writer, a threaded camera stream, multi-camera
+capture and frame-rate helpers."""
 
 import math
 import os
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import TracebackType
 
@@ -18,11 +18,13 @@ from cv2u.videoio.video import _FOURCC_BY_EXTENSION, VideoInfo, VideoSource, _fr
 __all__ = [
     "CameraStream",
     "FPSCounter",
+    "MultiCapture",
     "VideoReader",
     "VideoWriterEx",
     "formatTimestamp",
     "frameToTime",
     "timeToFrame",
+    "waitAnyFrames",
 ]
 
 
@@ -411,6 +413,185 @@ class CameraStream:
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
         self.stop()
+
+
+def _check_timeout(timeout: float | None) -> int:
+    """``timeout`` in seconds (``None`` for no limit) as the nanoseconds ``cv.VideoCapture.waitAny`` takes."""
+    if timeout is None:
+        return 0
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(f"timeout must be positive or None, got {timeout}")
+    return max(1, round(timeout * 1e9))
+
+
+def _wait_any(captures: Sequence[cv2.VideoCapture], timeout_ns: int) -> tuple[dict[int, np.ndarray], list[int]]:
+    """Frames of the ready captures, and the indexes whose grab failed (only known on the polling path)."""
+    wait_any = getattr(cv2, "VideoCapture_waitAny", None) or getattr(cv2.VideoCapture, "waitAny", None)
+    if wait_any is not None:
+        try:
+            ok, ready = wait_any(list(captures), timeout_ns)
+        except cv2.error as error:
+            # OpenCV 5.1 implements waitAny for V4L cameras only; other backends (files, MSMF, ...) poll below.
+            if getattr(error, "code", None) != cv2.Error.StsNotImplemented:
+                raise
+        else:
+            frames: dict[int, np.ndarray] = {}
+            for index in np.asarray(ready if ok and ready is not None else [], dtype=np.int64).ravel():
+                got, frame = captures[int(index)].retrieve()
+                if got:
+                    frames[int(index)] = frame
+            return frames, []
+    grabbed = [capture.grab() for capture in captures]  # grab all first, so the frames are as close in time as can be
+    frames = {}
+    for index, (capture, ok) in enumerate(zip(captures, grabbed, strict=True)):
+        if ok:
+            got, frame = capture.retrieve()
+            if got:
+                frames[index] = frame
+    return frames, [index for index, ok in enumerate(grabbed) if not ok]
+
+
+def waitAnyFrames(captures: Sequence[cv2.VideoCapture], timeout: float | None = None) -> dict[int, np.ndarray]:
+    """Wait until one or more of several captures has a new frame, and return the frames that are ready.
+
+    ``cv.VideoCapture.waitAny`` (OpenCV 5.1) waits on several cameras at once but only grabs: you still call
+    ``retrieve()`` on each ready index, and it exists for V4L cameras only (other backends, and video files, raise
+    "not implemented"). This uses it when it works and otherwise grabs every capture in turn (all grabs first, then
+    the retrieves, so the frames are as close in time as possible), on every OpenCV version.
+
+    Args:
+        captures: Open ``cv.VideoCapture`` objects.
+        timeout: Seconds to wait for a frame, ``None`` for no limit. Only ``waitAny`` honours it; the polling
+            fallback blocks on each capture until it delivers a frame or fails.
+
+    Returns:
+        ``{index: frame}`` for the captures that delivered a frame; empty on timeout or when every capture has
+        ended.
+
+    Raises:
+        ValueError: If ``captures`` is empty or ``timeout`` is not positive.
+        cv2.error: If ``waitAny`` fails for another reason than an unsupported backend (e.g. a closed capture).
+
+    Example:
+        ```python
+        cameras = [cv.VideoCapture(0), cv.VideoCapture(1)]
+        while frames := cv.waitAnyFrames(cameras, timeout=1.0):
+            for index, frame in frames.items():
+                ...
+        ```
+    """
+    if len(captures) == 0:
+        raise ValueError("captures must not be empty")
+    return _wait_any(captures, _check_timeout(timeout))[0]
+
+
+class MultiCapture:
+    """Several video sources read together: synchronized frames from multi-camera rigs, or whichever is ready.
+
+    A multi-camera setup with ``cv.VideoCapture`` means a list of captures, ``isOpened()`` checks, the "grab all,
+    then retrieve all" pattern for frames taken at nearly the same moment, ``waitAny`` (OpenCV 5.1, V4L only) for
+    "whichever camera is ready", per-camera end-of-stream bookkeeping and releasing them all. This class does all of
+    that; it works with files too (handy for tests and offline replays of recorded rigs).
+
+    Args:
+        sources: Camera indexes, file paths or URLs.
+
+    Raises:
+        ValueError: If ``sources`` is empty.
+        OSError: If a source cannot be opened (the ones already opened are released).
+
+    Example:
+        ```python
+        with MultiCapture([0, 1]) as rig:
+            while (frames := rig.readAll())[0] is not None:
+                left, right = frames
+        ```
+    """
+
+    def __init__(self, sources: Sequence[VideoSource]) -> None:
+        if len(sources) == 0:
+            raise ValueError("sources must not be empty")
+        self._caps: list[cv2.VideoCapture] = []
+        try:
+            for source in sources:
+                self._caps.append(_open(source))
+        except OSError:
+            self.release()
+            raise
+        self.sources = list(sources)
+        self._ended = [False] * len(self._caps)
+
+    @property
+    def captures(self) -> list[cv2.VideoCapture]:
+        """The underlying ``cv.VideoCapture`` objects, in the order of ``sources``."""
+        return list(self._caps)
+
+    @property
+    def ended(self) -> list[bool]:
+        """Per source, ``True`` once it stopped delivering frames (end of file, camera lost)."""
+        return list(self._ended)
+
+    @property
+    def isOpened(self) -> bool:
+        """``True`` while at least one source can still deliver frames."""
+        return any(cap.isOpened() for cap in self._caps) and not all(self._ended)
+
+    def read(self, timeout: float | None = None) -> dict[int, np.ndarray]:
+        """Return the frames of the sources that are ready, as ``{index: frame}`` (see :func:`waitAnyFrames`).
+
+        Ended sources are skipped. Returns an empty dict on timeout or once every source has ended.
+
+        Raises:
+            ValueError: If ``timeout`` is not positive.
+        """
+        timeout_ns = _check_timeout(timeout)
+        active = [index for index, ended in enumerate(self._ended) if not ended]
+        if not active:
+            return {}
+        frames, failed = _wait_any([self._caps[index] for index in active], timeout_ns)
+        for position in failed:
+            self._ended[active[position]] = True
+        return {active[position]: frame for position, frame in frames.items()}
+
+    def readAll(self) -> list[np.ndarray | None]:
+        """Grab every source, then retrieve every frame: one frame per source taken at nearly the same moment.
+
+        Returns:
+            One frame per source, in the order of ``sources``; ``None`` for a source that has ended.
+        """
+        grabbed = [not ended and cap.grab() for cap, ended in zip(self._caps, self._ended, strict=True)]
+        frames: list[np.ndarray | None] = []
+        for index, (cap, ok) in enumerate(zip(self._caps, grabbed, strict=True)):
+            got, frame = cap.retrieve() if ok else (False, None)
+            if not got:
+                self._ended[index] = True
+            frames.append(frame if got else None)
+        return frames
+
+    def release(self) -> None:
+        """Release every capture. Safe to call more than once."""
+        for cap in self._caps:
+            cap.release()
+        self._ended = [True] * len(self._caps)
+
+    def __iter__(self) -> Iterator[dict[int, np.ndarray]]:
+        """Yield :meth:`read` results until every source has ended."""
+        while frames := self.read():
+            yield frames
+
+    def __len__(self) -> int:
+        return len(self._caps)
+
+    def __enter__(self) -> "MultiCapture":
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        self.release()
+
+    def __repr__(self) -> str:
+        return f"MultiCapture({self.sources!r}, ended={self._ended})"
 
 
 class FPSCounter:

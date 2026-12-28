@@ -6,13 +6,13 @@ so ``from cv2 import *`` does not help either. This script lists every public na
 OpenCV stub and re-exports it explicitly, so ``import cv2u as cv; cv.imread`` keeps the
 OpenCV signature in IDEs and type checkers.
 
-It is generated from the first OpenCV 5 release. Names that are not listed (added in later
+It is generated from OpenCV 5.1. Names that are not listed (added in later
 releases, or only present in OpenCV 4, which cv2u also supports) still resolve at runtime
 through ``__getattr__`` and are typed as ``Any``.
 
 Usage::
 
-    pip install "opencv-python==5.0.0.93"
+    pip install "opencv-python==5.1.0.95"
     python tools/generate_cv2_exports.py           # write the file
     python tools/generate_cv2_exports.py --check   # fail if the file is out of date
 """

@@ -241,3 +241,10 @@ def test_cutout_combines_existing_alpha_and_validates(img):
     assert (out[..., 3] == 128).all()
     with pytest.raises(ValueError):
         cv.cutout(img, np.zeros((5, 5), np.uint8))
+
+
+def test_cutout_binary_01_mask_is_opaque(img):
+    mask = np.zeros(img.shape[:2], np.uint8)
+    mask[1:3, 1:3] = 1
+    out = cv.cutout(img, mask)
+    assert out[1, 1, 3] == 255 and out[0, 0, 3] == 0

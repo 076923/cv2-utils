@@ -16,6 +16,8 @@ keywords = [
     "opencv",
     "opencv-python",
     "opencv5",
+    "oklab",
+    "lightglue",
     "opencv4",
     "opencv-python-headless",
     "headless",

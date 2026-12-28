@@ -68,11 +68,14 @@ def test_grabCutEx_rough_mask_and_sure_values(scene):
     out = grabCutEx(scene, mask=rough, iterations=3)
     assert (out[20:60, 20:60] == 255).all()
     assert out[:15].sum() == 0
-    # Sure background (1) and sure foreground (3) survive the cut.
-    rough[25, 25] = 3
-    rough[2, 2] = 1
-    out = grabCutEx(scene, mask=rough)
-    assert out[25, 25] == 255 and out[2, 2] == 0
+    # A mask of cv.GC_* codes is used as it is: sure foreground (GC_FGD = 1) and sure background (GC_BGD = 0).
+    codes = np.full((80, 80), cv.GC_PR_BGD, np.uint8)
+    codes[15:65, 15:65] = cv.GC_PR_FGD
+    codes[70:, 70:] = cv.GC_FGD  # a sure-foreground scribble on the background must stay foreground
+    codes[30, 30] = cv.GC_BGD  # a sure-background pixel inside the object must stay background
+    out = grabCutEx(scene, mask=codes)
+    assert (out[70:, 70:] == 255).all() and out[30, 30] == 0
+    assert (out[20:29, 20:60] == 255).all() and out[:10, :60].sum() == 0
     # A bool mask works too.
     np.testing.assert_array_equal(grabCutEx(scene, mask=rough > 0), grabCutEx(scene, mask=(rough > 0) * 255))
 
@@ -496,3 +499,22 @@ def test_foreground_validation():
         maskHull(np.zeros(5, np.uint8))
     with pytest.raises(ValueError, match="mask"):
         maskHull(np.zeros((0, 5), np.uint8))
+
+
+def test_grabCutEx_whole_image_rect_needs_3x3():
+    with pytest.raises(ValueError, match="3x3"):
+        grabCutEx(np.zeros((1, 10, 3), np.uint8), rect=(0, 0, 10, 1))
+
+
+@pytest.mark.parametrize("roi", [(-10, 0, 5, 5), (0, -10, 5, 5), (200, 0, 5, 5), (-20, -20, 5, 5)])
+def test_maskCoverage_box_outside_the_image_is_zero(roi):
+    assert maskCoverage(np.full((100, 100), 255, np.uint8), roi) == 0.0
+
+
+def test_splitTouching_keeps_peaks_farther_than_minDistance_apart():
+    # Two discs whose centres are 30 px apart: with minDistance=20 the peaks are 1.5 * minDistance apart.
+    mask = np.zeros((80, 120), np.uint8)
+    cv.circle(mask, (45, 40), 20, 255, cv.FILLED)
+    cv.circle(mask, (75, 40), 20, 255, cv.FILLED)
+    labels = splitTouching(mask, minDistance=20)
+    assert labels.max() == 2 and labels[40, 40] != labels[40, 80]

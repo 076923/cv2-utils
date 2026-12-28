@@ -25,10 +25,12 @@ def _best(func: Callable[[], Any], repeat: int = 7, number: int = 5) -> float:
     return min(timeit.repeat(func, number=number, repeat=repeat)) / number
 
 
-def _assert_close(name: str, wrapper: Callable[[], Any], raw: Callable[[], Any]) -> None:
+def _assert_close(
+    name: str, wrapper: Callable[[], Any], raw: Callable[[], Any], *, repeat: int = 7, number: int = 5
+) -> None:
     wrapper()  # warm up (lazy imports, caches)
     raw()
-    w, r = _best(wrapper), _best(raw)
+    w, r = _best(wrapper, repeat, number), _best(raw, repeat, number)
     limit = r * RATIO + SLACK
     assert w <= limit, (
         f"{name}: {w * 1e3:.3f} ms, but the plain OpenCV call takes {r * 1e3:.3f} ms (limit {limit * 1e3:.3f} ms)"
@@ -177,6 +179,131 @@ def test_contourStats_is_not_quadratic(mask):
     assert len(biggest) > 2 * len(small)
     assert t_big <= t_small * (len(biggest) / len(small)) * 4 + SLACK, (
         "contourStats cost grows faster than the point count"
+    )
+
+
+# --- 1.1.0: segmentation, motion, measurement and batch I/O ----------------------------------
+
+
+@pytest.fixture(scope="module")
+def frames(small):
+    """Two 640x360 frames, the second shifted 3 px right and 2 px down, with their grayscale versions."""
+    moved = cv.warpAffine(small, np.float32([[1, 0, 3], [0, 1, 2]]), (small.shape[1], small.shape[0]))
+    return small, moved, cv.cvtColor(small, cv.COLOR_BGR2GRAY), cv.cvtColor(moved, cv.COLOR_BGR2GRAY)
+
+
+def test_connectedComponentsEx_vs_connectedComponentsWithStats(small):
+    """Building the per-component masks costs about one image pass each, not a pass per pixel or per label."""
+    mask = cv.binarize(cv.cvtColor(small, cv.COLOR_BGR2GRAY), "adaptive")
+    count = cv.connectedComponentsWithStats(mask)[0]
+    assert count > 10, "the benchmark mask must contain several components"
+    raw = lambda: cv.connectedComponentsWithStats(mask, connectivity=8)  # noqa: E731
+    wrapper = lambda: cv.connectedComponentsEx(mask, minArea=50)  # noqa: E731
+    # The documented cost: the 0/1 foreground plus one full-size mask per kept component (allocate, compare, copy).
+    one_pass = lambda: np.asarray(mask != 0, dtype=np.uint8)  # noqa: E731
+    kept = len(cv.connectedComponentsEx(mask, minArea=50))
+    raw()
+    wrapper()
+    r, w, p = _best(raw), _best(wrapper), _best(one_pass)
+    limit = r * RATIO + SLACK + (kept + 1) * p * 3
+    assert w <= limit, f"connectedComponentsEx: {w * 1e3:.3f} ms vs {r * 1e3:.3f} ms raw (limit {limit * 1e3:.3f} ms)"
+
+
+def test_floodFillEx_vs_floodFill(small):
+    h, w = small.shape[:2]
+
+    def raw():
+        fill = np.zeros((h + 2, w + 2), np.uint8)
+        flags = 4 | cv.FLOODFILL_MASK_ONLY | cv.FLOODFILL_FIXED_RANGE | (255 << 8)
+        cv.floodFill(small, fill, (320, 180), 0, (10,) * 4, (10,) * 4, flags)
+        return fill[1:-1, 1:-1].copy()
+
+    _assert_close("floodFillEx", lambda: cv.floodFillEx(small, (320, 180), 10), raw)
+
+
+def test_grabCutEx_vs_grabCut(small):
+    img = cv.resize(small, (160, 90), interpolation=cv.INTER_AREA)
+    rect = (20, 10, 120, 70)
+
+    def raw():
+        mask = np.zeros(img.shape[:2], np.uint8)
+        bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+        cv.grabCut(img, mask, rect, bgd, fgd, 2, cv.GC_INIT_WITH_RECT)
+        return np.where((mask == cv.GC_FGD) | (mask == cv.GC_PR_FGD), 255, 0).astype(np.uint8)
+
+    _assert_close("grabCutEx", lambda: cv.grabCutEx(img, rect, iterations=2), raw, repeat=3, number=2)
+
+
+def test_denseFlow_vs_calcOpticalFlowFarneback(frames):
+    a, b, _, _ = frames
+    _assert_close(
+        "denseFlow",
+        lambda: cv.denseFlow(a, b),
+        lambda: cv.calcOpticalFlowFarneback(
+            cv.cvtColor(a, cv.COLOR_BGR2GRAY), cv.cvtColor(b, cv.COLOR_BGR2GRAY), None, 0.5, 3, 15, 3, 5, 1.2, 0
+        ),
+        repeat=3,
+        number=2,
+    )
+
+
+def test_sparseFlow_vs_calcOpticalFlowPyrLK(frames):
+    _, _, ga, gb = frames
+    corners = cv.goodFeaturesToTrack(ga, 200, 0.01, 8)
+    assert corners is not None and len(corners) >= 10
+    points = corners.reshape(-1, 2)
+
+    def raw():
+        new, status, _ = cv.calcOpticalFlowPyrLK(ga, gb, corners, None, winSize=(21, 21), maxLevel=3)
+        return new.reshape(-1, 2), status.reshape(-1).astype(bool)
+
+    _assert_close("sparseFlow", lambda: cv.sparseFlow(ga, gb, points), raw)
+
+
+def test_intensityProfile_cost_does_not_grow_with_the_image(gray):
+    """The cost follows the line length, not the image size: only the pixels next to the line are converted.
+
+    ``cv.remap`` is no fair baseline (it rounds to 1/32 pixel on OpenCV 4, the exact NumPy weights cost ~10x), so
+    the same line is sampled on the 1080p image and on a crop just large enough to hold it.
+    """
+    p1, p2 = (100.5, 200.25), (400.0, 300.75)
+    crop = gray[:304, :404].copy()
+    np.testing.assert_array_equal(cv.intensityProfile(gray, p1, p2), cv.intensityProfile(crop, p1, p2))
+    _assert_close(
+        "intensityProfile", lambda: cv.intensityProfile(gray, p1, p2), lambda: cv.intensityProfile(crop, p1, p2)
+    )
+
+
+def test_imreadParallel_vs_sequential_imreadEx(small, tmp_path):
+    """Threads must never make reading a folder slower than a plain loop."""
+    paths = [tmp_path / f"frame{i}.jpg" for i in range(16)]
+    for path in paths:
+        cv.imwriteEx(path, small)
+    _assert_close(
+        "imreadParallel",
+        lambda: cv.imreadParallel(paths, workers=4),
+        lambda: [cv.imreadEx(p) for p in paths],
+        repeat=5,
+        number=2,
+    )
+
+
+def test_splitTouching_is_linear_in_the_mask_area():
+    """The flood visits only the mask pixels: twice the blob size must not cost much more than four times as much."""
+
+    def discs(radius: int) -> np.ndarray:
+        size = 6 * radius
+        mask = np.zeros((size, size), np.uint8)
+        for cx, cy in ((2 * radius, 2 * radius), (int(3.8 * radius), 2 * radius), (3 * radius, int(3.7 * radius))):
+            cv.circle(mask, (cx, cy), radius, 255, cv.FILLED)
+        return mask
+
+    small_mask, big_mask = discs(60), discs(120)
+    assert cv.splitTouching(big_mask, minDistance=10).max() == 3
+    t_small = _best(lambda: cv.splitTouching(small_mask, minDistance=10), repeat=3, number=2)
+    t_big = _best(lambda: cv.splitTouching(big_mask, minDistance=10), repeat=3, number=2)
+    assert t_big <= t_small * 4 * 2 + SLACK, (
+        f"splitTouching: {t_big * 1e3:.1f} ms vs {t_small * 1e3:.1f} ms at half the size"
     )
 
 

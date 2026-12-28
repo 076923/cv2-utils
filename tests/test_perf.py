@@ -174,3 +174,11 @@ def test_format_bytes_errors():
         formatBytes(-1)
     with pytest.raises(ValueError, match="precision"):
         formatBytes(10, precision=-1)
+
+
+@pytest.mark.parametrize(
+    ("n", "binary", "expected"),
+    [(999_950, False, "1.0 MB"), (1_048_575, True, "1.0 MiB"), (999_949, False, "999.9 KB")],
+)
+def test_formatBytes_rounds_into_the_next_unit(n, binary, expected):
+    assert formatBytes(n, binary=binary) == expected

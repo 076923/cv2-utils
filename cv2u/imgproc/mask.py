@@ -182,8 +182,8 @@ def cutout(src: np.ndarray, mask: np.ndarray, feather: float = 0) -> np.ndarray:
 
     Args:
         src: Grayscale, BGR or BGRA image (an existing alpha channel is combined with the mask).
-        mask: 2-D mask with the shape ``src.shape[:2]``. ``bool`` and 0/255 masks give hard edges; other 8-bit values
-            are used as partial transparency.
+        mask: 2-D mask with the shape ``src.shape[:2]``. ``bool``, 0/1 and 0/255 masks give hard edges; other 8-bit
+            values are used as partial transparency.
         feather: Soften the edge with a Gaussian blur of this sigma, in pixels.
 
     Returns:
@@ -200,7 +200,8 @@ def cutout(src: np.ndarray, mask: np.ndarray, feather: float = 0) -> np.ndarray:
         raise ValueError(f"mask must have the shape {src.shape[:2]}, got {mask.shape}")
     check_image_not_empty("src", src)
     check_finite("feather", feather, nonnegative=True)
-    alpha = (mask.astype(np.uint8) * 255) if mask.dtype == bool else np.clip(mask, 0, 255).astype(np.uint8)
+    binary = mask.dtype == bool or (mask.size > 0 and float(np.max(mask)) <= 1 and float(np.min(mask)) >= 0)
+    alpha = (mask > 0).astype(np.uint8) * 255 if binary else np.clip(mask, 0, 255).astype(np.uint8)
     if feather > 0:
         alpha = cv2.GaussianBlur(alpha, (0, 0), feather)
     out = toBGRA(src)
