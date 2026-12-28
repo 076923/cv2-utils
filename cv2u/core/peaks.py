@@ -39,8 +39,8 @@ def _smooth(hist: np.ndarray, sigma: float) -> np.ndarray:
     out = hist
     for axis in range(3):
         padded = np.pad(out, [(radius, radius) if a == axis else (0, 0) for a in range(3)])
-        out = sum(
-            kernel[i] * np.take(padded, np.arange(i, i + hist.shape[axis]), axis=axis) for i in range(kernel.size)
+        out = np.asarray(
+            sum(kernel[i] * np.take(padded, np.arange(i, i + hist.shape[axis]), axis=axis) for i in range(kernel.size))
         )
     return np.asarray(out)
 

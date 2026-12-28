@@ -18,7 +18,7 @@ def _order_corners(pts: np.ndarray) -> np.ndarray:
     angles = np.arctan2(pts[:, 1] - center[1], pts[:, 0] - center[0])
     clockwise = pts[np.argsort(angles)]  # image y points down, so increasing angle is clockwise
     first = int(np.argmin(clockwise.sum(axis=1)))  # top-left has the smallest x + y
-    return np.roll(clockwise, -first, axis=0)
+    return np.asarray(np.roll(clockwise, -first, axis=0))
 
 
 def fourPointTransform(

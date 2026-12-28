@@ -42,7 +42,7 @@ def _to_space(src: np.ndarray, space: str) -> np.ndarray:
     if space == "lab":
         return cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
     oklab = _bgr_to_oklab(src.reshape(-1, 3).astype(np.float32) / np.float32(255.0))
-    return oklab * np.float32(_OKLAB_SCALE)
+    return np.asarray(oklab * np.float32(_OKLAB_SCALE))
 
 
 def _from_space(centers: np.ndarray, space: str) -> np.ndarray:
@@ -51,7 +51,7 @@ def _from_space(centers: np.ndarray, space: str) -> np.ndarray:
         lab = np.clip(np.rint(centers), 0, 255).astype(np.uint8).reshape(-1, 1, 3)
         return np.asarray(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR), dtype=np.uint8).reshape(-1, 3)
     bgr = _oklab_to_bgr(np.asarray(centers, np.float32).reshape(-1, 3) / np.float32(_OKLAB_SCALE))
-    return np.rint(bgr * 255.0).astype(np.uint8)
+    return np.asarray(np.rint(bgr * 255.0), dtype=np.uint8)
 
 
 class Clusters(NamedTuple):

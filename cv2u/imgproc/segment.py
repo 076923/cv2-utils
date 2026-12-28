@@ -298,7 +298,7 @@ def _labelUnseeded(fg: np.ndarray, labels: np.ndarray) -> np.ndarray:
         return labels
     lut = np.zeros(count, np.int32)  # one lookup instead of a full-image comparison per blob
     lut[unseeded] = np.arange(int(np.max(labels)) + 1, int(np.max(labels)) + 1 + unseeded.size, dtype=np.int32)
-    new = lut[parts]
+    new = lut[np.asarray(parts, np.int32)]
     return np.where(new > 0, new, labels).astype(np.int32)
 
 
@@ -523,7 +523,7 @@ def keepComponents(
         order = kept[np.argsort(-areas[kept], kind="stable")]
         keep[:] = False
         keep[order[:keepTop]] = True
-    return np.asarray(keep[labels], dtype=np.uint8) * 255
+    return np.asarray(keep[np.asarray(labels, np.int32)], dtype=np.uint8) * 255
 
 
 def trimap(mask: np.ndarray, width: int, *, unknown: int = 128) -> np.ndarray:
@@ -552,7 +552,7 @@ def trimap(mask: np.ndarray, width: int, *, unknown: int = 128) -> np.ndarray:
         raise ValueError(f"unknown must be in [1, 254], got {unknown}")
     fg = _foreground(mask)
     if width == 0:
-        return fg * 255
+        return np.asarray(fg * 255)
     size = 2 * int(width) + 1
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     sure_fg = cv2.erode(fg, kernel)
@@ -588,7 +588,7 @@ def smoothMask(mask: np.ndarray, radius: float, *, threshold: float = 0.5) -> np
         raise ValueError(f"threshold must be in (0, 1), got {threshold}")
     fg = _foreground(mask)
     if radius == 0:
-        return fg * 255
+        return np.asarray(fg * 255)
     blurred = cv2.GaussianBlur(fg.astype(np.float32), (0, 0), radius)
     return np.asarray(blurred > threshold, dtype=np.uint8) * 255
 

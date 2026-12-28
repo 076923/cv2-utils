@@ -512,7 +512,7 @@ def removeSpeckles(src: np.ndarray, maxArea: int = 10) -> np.ndarray:
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     small = stats[:, cv2.CC_STAT_AREA] <= maxArea
     small[0] = False
-    speck = small[labels]
+    speck = small[np.asarray(labels, np.int32)]
     out = src.copy()
     if not speck.any():
         return out

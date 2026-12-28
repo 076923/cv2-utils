@@ -372,7 +372,7 @@ def backgroundMask(
         _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         keep = stats[:, cv2.CC_STAT_AREA] >= minArea
         keep[0] = False
-        mask = np.where(keep[labels], 255, 0).astype(np.uint8)
+        mask = np.where(keep[np.asarray(labels, np.int32)], 255, 0).astype(np.uint8)
     out: np.ndarray = mask
     return out
 

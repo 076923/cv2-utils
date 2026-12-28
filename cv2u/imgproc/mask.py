@@ -79,7 +79,7 @@ def removeSmallObjects(mask: np.ndarray, minArea: float, connectivity: int = 8) 
     _, labels, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=connectivity)
     keep = stats[:, cv2.CC_STAT_AREA] >= minArea
     keep[0] = False  # background
-    return np.asarray(keep[labels], dtype=np.uint8) * 255
+    return np.asarray(keep[np.asarray(labels, np.int32)], dtype=np.uint8) * 255
 
 
 def findContoursEx(
