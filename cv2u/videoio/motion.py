@@ -1,6 +1,7 @@
 """Tracking and motion: object trackers with ids, frame differencing, background subtraction, optical flow helpers and
 a motion heat map accumulator."""
 
+import contextlib
 import math
 import os
 from collections.abc import Iterable, Iterator, Sequence
@@ -9,6 +10,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from .._modelfile import nativePath
 from .._validate import (
     as_color,
     check_channels,
@@ -118,7 +120,12 @@ def _create_tracker(name: str, params: dict[str, Any]) -> Any:
             raise FileNotFoundError(
                 f"Tracker{name} model file not found: {key}={path!r}; pass the paths as TrackerEx({name!r}, {keywords})"
             )
-    return factory(options) if params else factory()
+    if not params:
+        return factory()
+    with contextlib.ExitStack() as stack:  # the models are read here, so non-ASCII paths need an openable stand-in
+        for key in model_fields:
+            setattr(options, key, stack.enter_context(nativePath(getattr(options, key))))
+        return factory(options)
 
 
 class TrackerEx:
@@ -372,7 +379,7 @@ def backgroundMask(
         _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         keep = stats[:, cv2.CC_STAT_AREA] >= minArea
         keep[0] = False
-        mask = np.where(keep[labels], 255, 0).astype(np.uint8)
+        mask = np.where(keep[np.asarray(labels, np.int32)], 255, 0).astype(np.uint8)
     out: np.ndarray = mask
     return out
 

@@ -321,4 +321,4 @@ def fromOklab(src: np.ndarray, *, dtype: type | np.dtype[Any] = np.uint8) -> np.
     scale = _OKLAB_DTYPES[out_type]
     if scale == 1.0:
         return bgr
-    return np.rint(bgr * scale).astype(out_type)
+    return np.asarray(np.rint(bgr * scale), dtype=out_type)

@@ -490,7 +490,7 @@ def radialProfile(src: np.ndarray, center: ArrayLike | None = None, *, maxRadius
     )
     with np.errstate(invalid="ignore", divide="ignore"):
         profile = sums / counts[:, None]
-    return profile[:, 0] if src.ndim == 2 else profile
+    return np.asarray(profile[:, 0] if src.ndim == 2 else profile)
 
 
 @dataclass(frozen=True)

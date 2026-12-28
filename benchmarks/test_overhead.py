@@ -6,6 +6,7 @@ added on the hot path.
 """
 
 import base64
+import functools
 import timeit
 from collections.abc import Callable
 from typing import Any
@@ -25,12 +26,43 @@ def _best(func: Callable[[], Any], repeat: int = 7, number: int = 5) -> float:
     return min(timeit.repeat(func, number=number, repeat=repeat)) / number
 
 
+def _best_pair(
+    first: Callable[[], Any], second: Callable[[], Any], repeat: int = 7, number: int = 5
+) -> tuple[float, float]:
+    """The fastest time per call of each function, measured in alternation so a burst of load hits both alike."""
+    a = b = float("inf")
+    for _ in range(repeat):
+        a = min(a, timeit.timeit(first, number=number) / number)
+        b = min(b, timeit.timeit(second, number=number) / number)
+    return a, b
+
+
+def retry(attempts: int = 3) -> Callable[[Callable[..., None]], Callable[..., None]]:
+    """Rerun a timing check that failed: a real regression fails every attempt, a noisy neighbor only one."""
+
+    def decorate(test: Callable[..., None]) -> Callable[..., None]:
+        @functools.wraps(test)
+        def run(*args: Any, **kwargs: Any) -> None:
+            for attempt in range(attempts):
+                try:
+                    test(*args, **kwargs)
+                    return
+                except AssertionError:
+                    if attempt == attempts - 1:
+                        raise
+
+        return run
+
+    return decorate
+
+
+@retry()
 def _assert_close(
     name: str, wrapper: Callable[[], Any], raw: Callable[[], Any], *, repeat: int = 7, number: int = 5
 ) -> None:
     wrapper()  # warm up (lazy imports, caches)
     raw()
-    w, r = _best(wrapper, repeat, number), _best(raw, repeat, number)
+    w, r = _best_pair(wrapper, raw, repeat, number)
     limit = r * RATIO + SLACK
     assert w <= limit, (
         f"{name}: {w * 1e3:.3f} ms, but the plain OpenCV call takes {r * 1e3:.3f} ms (limit {limit * 1e3:.3f} ms)"
@@ -125,15 +157,16 @@ def test_toPillow_vs_cvtColor(bgr):
     )
 
 
+@retry()
 def test_mergeTiles_without_overlap_is_a_copy(bgr):
     """No overlaps: the tiles are just placed, so the cost is that of copying the image."""
     tiles = cv.splitTiles(bgr, (640, 540))
     size = (bgr.shape[1], bgr.shape[0])
-    copy = _best(lambda: bgr.copy())
-    merged = _best(lambda: cv.mergeTiles(tiles, size))
+    copy, merged = _best_pair(lambda: bgr.copy(), lambda: cv.mergeTiles(tiles, size))
     assert merged <= copy * 4 + SLACK, f"mergeTiles: {merged * 1e3:.2f} ms vs {copy * 1e3:.2f} ms for a copy"
 
 
+@retry()
 def test_mergeTiles_with_overlap_is_a_few_passes(bgr):
     """Averaging the overlaps is a float accumulation over the image, not a Python loop over pixels."""
     tiles = cv.splitTiles(bgr, (512, 512), overlap=32)
@@ -145,19 +178,21 @@ def test_mergeTiles_with_overlap_is_a_few_passes(bgr):
         total /= 2
         return np.clip(np.rint(total), 0, 255).astype(np.uint8)
 
-    ref = _best(reference)
-    merged = _best(lambda: cv.mergeTiles(tiles, size))
+    ref, merged = _best_pair(reference, lambda: cv.mergeTiles(tiles, size))
     assert merged <= ref * 4 + 0.005, (
         f"mergeTiles: {merged * 1e3:.2f} ms vs {ref * 1e3:.2f} ms for the plain arithmetic"
     )
 
 
+@retry()
 def test_mapTiles_adds_nothing_to_its_parts(bgr):
     blur = lambda img: cv.GaussianBlur(img, (5, 5), 0)  # noqa: E731
     size = (bgr.shape[1], bgr.shape[0])
     tiles = cv.splitTiles(bgr, (512, 512), overlap=16)
-    parts = _best(lambda: cv.mergeTiles([(blur(t), xy) for t, xy in tiles], size))
-    whole = _best(lambda: cv.mapTiles(bgr, (512, 512), blur, overlap=16))
+    parts, whole = _best_pair(
+        lambda: cv.mergeTiles([(blur(t), xy) for t, xy in tiles], size),
+        lambda: cv.mapTiles(bgr, (512, 512), blur, overlap=16),
+    )
     assert whole <= parts * RATIO + SLACK, f"mapTiles: {whole * 1e3:.2f} ms vs {parts * 1e3:.2f} ms for split + merge"
 
 

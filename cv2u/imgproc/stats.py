@@ -420,7 +420,7 @@ def histogramCompare(
         else:
             image, channels, ranges = toBGR(image), [0, 1, 2], [0.0, 256.0] * 3
         hist: np.ndarray = cv2.calcHist([image], channels, None, [bins] * len(channels), ranges)
-        return hist / max(float(hist.sum()), 1.0)
+        return np.asarray(hist / max(float(hist.sum()), 1.0))
 
     return float(cv2.compareHist(histogram(a), histogram(b), method))
 

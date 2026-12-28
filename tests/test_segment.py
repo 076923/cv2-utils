@@ -197,6 +197,29 @@ def test_splitTouching_same_discs(discs):
     assert labels[50, 65] == 0  # the ridge pixel on the neck
 
 
+def _touching(labels):
+    """Pixels with a different nonzero label among their 8 neighbours."""
+    h, w = labels.shape
+    padded = np.pad(labels, 1)
+    count = 0
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            around = padded[1 + dy : h + 1 + dy, 1 + dx : w + 1 + dx]
+            count += int(np.count_nonzero((labels > 0) & (around > 0) & (around != labels)))
+    return count
+
+
+def test_splitTouching_labels_never_touch():
+    mask = np.zeros((300, 300), np.uint8)
+    for center in [(80, 80), (140, 90), (200, 100), (100, 200), (160, 200), (220, 220)]:
+        cv.circle(mask, center, 40, 255, -1)
+    labels = splitTouching(mask, minDistance=10)
+    assert labels.max() == 6
+    assert _touching(labels) == 0
+    assert len(connectedComponentsEx(labels > 0)) == 6  # the foreground alone separates the blobs
+    assert np.count_nonzero(labels) > 0.98 * np.count_nonzero(mask)
+
+
 def test_splitTouching_different_sizes_cut_at_the_neck():
     mask = np.zeros((100, 140), np.uint8)
     cv.circle(mask, (40, 50), 30, 255, cv.FILLED)
@@ -321,6 +344,17 @@ def test_connectedComponentsEx_minArea_connectivity_and_empty(blobs):
     assert connectedComponentsEx(np.zeros((5, 5), np.uint8)) == []
     color = cv.cvtColor(blobs, cv.COLOR_GRAY2BGR)
     assert [c.area for c in connectedComponentsEx(color)] == [2500, 100, 9]
+
+
+def test_connectedComponentsEx_crop(blobs):
+    full = connectedComponentsEx(blobs)
+    cropped = connectedComponentsEx(blobs, crop=True)
+    assert [c[:4] for c in cropped] == [c[:4] for c in full]
+    for f, c in zip(full, cropped, strict=True):
+        x, y, w, h = c.box
+        assert c.mask.shape == (h, w) and c.mask.dtype == np.uint8
+        np.testing.assert_array_equal(c.mask, f.mask[y : y + h, x : x + w])
+        assert np.count_nonzero(c.mask) == c.area
 
 
 @pytest.mark.parametrize("kwargs", [{"connectivity": 5}, {"minArea": -1}])

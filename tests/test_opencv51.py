@@ -3,6 +3,8 @@
 The model-backed classes are replaced by small fakes, so these tests need no model files and run on every OpenCV.
 """
 
+import os
+
 import cv2
 import numpy as np
 import pytest
@@ -198,6 +200,10 @@ class DISK(ALIKED):
     pass
 
 
+class XFeat(ALIKED):
+    pass
+
+
 @pytest.fixture
 def model(tmp_path):
     path = tmp_path / "모델.onnx"
@@ -210,17 +216,24 @@ def fake_learned(monkeypatch):
     calls = {}
 
     def aliked_create(path, params):
-        calls["aliked"] = (path, params)
+        with open(path, "rb") as file:  # the file must be readable while OpenCV creates the detector
+            calls["aliked"] = (path, params, file.read())
         return ALIKED(path, params)
 
     def disk_from_memory(buffer, **kw):
         calls["disk"] = (bytes(buffer), kw)
         return DISK()
 
+    def xfeat_from_memory(buffer, **kw):
+        calls["xfeat"] = (bytes(buffer), kw)
+        return XFeat()
+
     monkeypatch.setattr(cv2, "ALIKED_create", aliked_create, raising=False)
     monkeypatch.setattr(cv2, "ALIKED_Params", FakeParams, raising=False)
     monkeypatch.setattr(cv2, "DISK_create", lambda *a, **kw: DISK(), raising=False)
     monkeypatch.setattr(cv2, "DISK_createFromMemory", disk_from_memory, raising=False)
+    monkeypatch.setattr(cv2, "XFeat_create", lambda *a, **kw: XFeat(), raising=False)
+    monkeypatch.setattr(cv2, "XFeat_createFromMemory", xfeat_from_memory, raising=False)
     return calls
 
 
@@ -251,14 +264,23 @@ def test_createFeatureDetector_builtin_missing(monkeypatch):
 def test_createFeatureDetector_learned(fake_learned, model):
     detector = createFeatureDetector("ALIKED", model, inputSize=(320, 320), normalizeDescriptors=False)
     assert isinstance(detector, ALIKED)
-    path, params = fake_learned["aliked"]
-    assert path == str(model) and params.inputSize == (320, 320) and params.normalizeDescriptors is False
+    path, params, content = fake_learned["aliked"]
+    assert content == b"fake onnx bytes" and params.inputSize == (320, 320) and params.normalizeDescriptors is False
+    if os.name == "nt":  # an ASCII stand-in: the 8.3 short name, or a temporary copy that is removed afterwards
+        assert path.isascii() and (not os.path.exists(path) or os.path.samefile(path, model))
+    else:
+        assert path == str(model)
     with pytest.raises(ValueError, match="unknown ALIKED parameter"):
         createFeatureDetector("ALIKED", model, nope=1)
 
     assert isinstance(createFeatureDetector("DISK", str(model), maxKeypoints=500), DISK)
     buffer, kw = fake_learned["disk"]
     assert buffer == b"fake onnx bytes" and kw == {"maxKeypoints": 500}
+
+    assert isinstance(createFeatureDetector("XFeat", model, maxKeypoints=300, scoreThreshold=0.1), XFeat)
+    buffer, kw = fake_learned["xfeat"]
+    assert buffer == b"fake onnx bytes" and kw == {"maxKeypoints": 300, "scoreThreshold": 0.1}
+    assert "XFeat" in availableFeatureDetectors()
 
 
 def test_createFeatureDetector_learned_errors(fake_learned, tmp_path, monkeypatch):
@@ -569,3 +591,36 @@ def test_TrackerEx_DaSiamRPN_missing_files(fake_siam, tmp_path, monkeypatch):
     TrackerEx("DaSiamRPN")  # OpenCV's default file names in the current folder
     assert fake_siam[-1] is None  # no parameters given: the factory is called without Params
     assert not fake_siam[:-1]
+
+
+def test_createLightGlueMatcher_rejects_XFeat(fake_lightglue, model):
+    with pytest.raises(ValueError, match="detector"):
+        createLightGlueMatcher(model, detector="XFeat")  # type: ignore[arg-type]
+
+
+def test_TrackerEx_DaSiamRPN_non_ascii_paths(fake_siam, tmp_path, monkeypatch):
+    import cv2u._modelfile as modelfile
+
+    monkeypatch.setattr(modelfile, "_WINDOWS", True)
+    monkeypatch.setattr(modelfile, "_short_path", lambda path: None)  # no 8.3 names: a copy is made
+    folder = tmp_path / "추적기"
+    folder.mkdir()
+    files = {}
+    for key in ("model", "kernel_cls1", "kernel_r1"):
+        files[key] = folder / f"{key}.onnx"
+        files[key].write_bytes(key.encode())
+    seen = {}
+    original = FakeSiamTracker.__init__
+
+    def record(self, params):
+        for key in files:
+            path = getattr(params, key)
+            with open(path, "rb") as file:
+                seen[key] = (path, file.read())
+        original(self, params)
+
+    monkeypatch.setattr(FakeSiamTracker, "__init__", record)
+    TrackerEx("DaSiamRPN", **files)
+    for key, (path, content) in seen.items():
+        assert path.isascii() and content == key.encode()
+        assert not os.path.exists(path)  # the temporary copies are gone once the tracker exists
