@@ -9,33 +9,41 @@ a temporary ASCII path for the duration of the call.
 import contextlib
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Iterator
 
 __all__ = ["nativePath"]
 
-_WINDOWS = os.name == "nt"
+_WINDOWS = sys.platform == "win32"
 
 
-def _short_path(path: str) -> str | None:  # pragma: no cover - Windows only
-    """The 8.3 short name of an existing path, or ``None`` when the volume has 8.3 names turned off."""
-    import ctypes
+if sys.platform == "win32":  # pragma: no cover - Windows only
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    size = kernel32.GetShortPathNameW(path, None, 0)
-    if size == 0:
+    def _short_path(path: str) -> str | None:
+        """The 8.3 short name of an existing path, or ``None`` when the volume has 8.3 names turned off."""
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        size = kernel32.GetShortPathNameW(path, None, 0)
+        if size == 0:
+            return None
+        buffer = ctypes.create_unicode_buffer(size)
+        if kernel32.GetShortPathNameW(path, buffer, size) == 0:
+            return None
+        return str(buffer.value)
+
+else:  # pragma: no cover - only called on Windows
+
+    def _short_path(path: str) -> str | None:
         return None
-    buffer = ctypes.create_unicode_buffer(size)
-    if kernel32.GetShortPathNameW(path, buffer, size) == 0:
-        return None
-    return buffer.value
 
 
 def _ascii(path: str) -> str | None:
     """``path`` itself if it is ASCII, else its short name if that is ASCII, else ``None``."""
     if path.isascii():
         return path
-    short = _short_path(path) if _WINDOWS else None
+    short = _short_path(path)
     return short if short is not None and short.isascii() else None
 
 

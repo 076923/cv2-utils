@@ -266,8 +266,8 @@ def test_createFeatureDetector_learned(fake_learned, model):
     assert isinstance(detector, ALIKED)
     path, params, content = fake_learned["aliked"]
     assert content == b"fake onnx bytes" and params.inputSize == (320, 320) and params.normalizeDescriptors is False
-    if os.name == "nt":  # the Korean file name is opened through an ASCII stand-in that is removed afterwards
-        assert path.isascii() and (path == str(model) or not os.path.exists(path))
+    if os.name == "nt":  # an ASCII stand-in: the 8.3 short name, or a temporary copy that is removed afterwards
+        assert path.isascii() and (not os.path.exists(path) or os.path.samefile(path, model))
     else:
         assert path == str(model)
     with pytest.raises(ValueError, match="unknown ALIKED parameter"):
