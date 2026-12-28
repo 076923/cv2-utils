@@ -12,6 +12,7 @@ from typing import Any, Literal, NamedTuple, cast
 import cv2
 import numpy as np
 
+from .._modelfile import nativePath
 from .._validate import check_finite, check_image_not_empty
 from .color import toBGR, toGray
 
@@ -24,15 +25,16 @@ __all__ = [
     "matchFeatures",
 ]
 
-DetectorName = Literal["ORB", "SIFT", "AKAZE", "BRISK", "KAZE", "ALIKED", "DISK"]
-"""Detector names for :func:`createFeatureDetector`; ALIKED and DISK need a model file and OpenCV 5.1."""
+DetectorName = Literal["ORB", "SIFT", "AKAZE", "BRISK", "KAZE", "ALIKED", "DISK", "XFeat"]
+"""Detector names for :func:`createFeatureDetector`; ALIKED, DISK and XFeat need a model file and OpenCV 5.1."""
 
 Detector = Literal["ORB", "SIFT"] | cv2.Feature2D
 """A detector for :func:`matchFeatures`: ``"ORB"``, ``"SIFT"``, or a ``cv.Feature2D`` such as one returned by
-:func:`createFeatureDetector` (for AKAZE, BRISK, KAZE and the model-backed ALIKED and DISK)."""
+:func:`createFeatureDetector` (for AKAZE, BRISK, KAZE and the model-backed ALIKED, DISK and XFeat)."""
 
 _BUILTIN_DETECTORS = ("ORB", "SIFT", "AKAZE", "BRISK", "KAZE")
-_LEARNED_DETECTORS = ("ALIKED", "DISK")
+_LEARNED_DETECTORS = ("ALIKED", "DISK", "XFeat")
+_LIGHTGLUE_DETECTORS = ("ALIKED", "DISK")
 
 
 class FeatureMatches(NamedTuple):
@@ -58,8 +60,8 @@ def _factory(name: str) -> Any:
 def availableFeatureDetectors() -> list[str]:
     """Names of the feature detectors :func:`createFeatureDetector` can create with the installed OpenCV.
 
-    The set changes between versions: AKAZE, BRISK and KAZE were removed in OpenCV 5, while the learned ALIKED and
-    DISK (which also need a model file) arrived in 5.1.
+    The set changes between versions: AKAZE, BRISK and KAZE were removed in OpenCV 5, while the learned ALIKED,
+    DISK and XFeat (which also need a model file) arrived in 5.1.
     """
     return [name for name in (*_BUILTIN_DETECTORS, *_LEARNED_DETECTORS) if _factory(name) is not None]
 
@@ -84,17 +86,19 @@ def createFeatureDetector(name: DetectorName, modelPath: str | os.PathLike[str] 
 
     OpenCV's detectors are created in different ways: ``cv.ORB.create(nfeatures=...)``, ``cv.AKAZE`` only up to
     OpenCV 4, and the learned detectors of OpenCV 5.1 from an ONNX file (``cv.ALIKED.create`` with a ``Params``
-    object, ``cv.DISK.create`` with positional options). This resolves the factory, applies the keyword options,
-    checks that the model file exists (a missing file is otherwise reported as a C++ assertion) and reads DISK
-    models through Python, so that non-ASCII paths work on Windows.
+    object, ``cv.DISK.create`` and ``cv.XFeat.create`` with positional options). This resolves the factory, applies
+    the keyword options, checks that the model file exists (a missing file is otherwise reported as a C++
+    assertion) and makes non-ASCII paths work on Windows: DISK and XFeat models are read through Python, and
+    ALIKED, which has no in-memory loader, opens the file's short name or a temporary ASCII copy.
 
     Args:
         name: ``"ORB"``, ``"SIFT"``, ``"AKAZE"``, ``"BRISK"``, ``"KAZE"`` (the last three only in OpenCV 4), or the
-            learned ``"ALIKED"`` or ``"DISK"`` (OpenCV 5.1, need ``modelPath``).
-        modelPath: ONNX model file for ALIKED or DISK (download it from the OpenCV model zoo or export it).
+            learned ``"ALIKED"``, ``"DISK"`` or ``"XFeat"`` (OpenCV 5.1, need ``modelPath``).
+        modelPath: ONNX model file for ALIKED, DISK or XFeat (download it from the OpenCV model zoo or export it).
         **params: Options of the OpenCV factory, e.g. ``nfeatures=1000`` for ORB; for ALIKED the fields of
             ``cv.ALIKED_Params`` (``inputSize``, ``normalizeDescriptors``, ``backend``, ``target``, ``engine``); for
-            DISK ``maxKeypoints``, ``scoreThreshold``, ``imageSize``, ``backendId``, ``targetId``.
+            DISK ``maxKeypoints``, ``scoreThreshold``, ``imageSize``, ``backendId``, ``targetId``; for XFeat
+            ``maxKeypoints``, ``scoreThreshold``, ``inputSize``, ``backendId``, ``targetId``.
 
     Returns:
         The ``cv.Feature2D`` detector.
@@ -119,20 +123,22 @@ def createFeatureDetector(name: DetectorName, modelPath: str | os.PathLike[str] 
     if factory is None:
         raise _missing(name)
     path = _model_file(modelPath)
-    if name == "DISK":
-        from_memory = getattr(cv2, "DISK_createFromMemory", None) or getattr(
-            getattr(cv2, "DISK", None), "createFromMemory", None
+    if name != "ALIKED":
+        from_memory = getattr(cv2, f"{name}_createFromMemory", None) or getattr(
+            getattr(cv2, name, None), "createFromMemory", None
         )
         if from_memory is not None:
             return from_memory(np.fromfile(path, dtype=np.uint8), **params)
-        return factory(path, **params)  # pragma: no cover - every OpenCV with DISK has createFromMemory
+        with nativePath(path) as native:  # pragma: no cover - every OpenCV with DISK/XFeat has createFromMemory
+            return factory(native, **params)
     params_cls: Any = getattr(cv2, "ALIKED_Params", None) or cv2.ALIKED.Params
     options = params_cls()
     for key, value in params.items():
         if not hasattr(options, key):
             raise ValueError(f"unknown ALIKED parameter {key!r}; known: {[a for a in dir(options) if a[0] != '_']}")
         setattr(options, key, value)
-    return factory(path, options)
+    with nativePath(path) as native:  # ALIKED has no createFromMemory and reads the file here
+        return factory(native, options)
 
 
 def createLightGlueMatcher(
@@ -150,7 +156,9 @@ def createLightGlueMatcher(
     robust than nearest-neighbor matching across large viewpoint changes. ``cv.LightGlueMatcher.create`` cannot
     open non-ASCII paths on Windows and reports a missing file as a C++ error; this reads the model through Python.
     The matcher needs the keypoints and image sizes before every match (``setImagePairInfo``), which
-    :func:`matchFeatures` does when given it as ``matcher=``.
+    :func:`matchFeatures` does when given it as ``matcher=``. Its memory grows with the product of the two
+    keypoint counts: DISK keeps every keypoint by default (several thousand on a VGA image, about 1 GB for
+    LightGlue), so create it with a limit such as ``createFeatureDetector("DISK", path, maxKeypoints=2048)``.
 
     Args:
         modelPath: LightGlue ONNX model, exported for the same detector as ``detector``.
@@ -169,7 +177,7 @@ def createLightGlueMatcher(
         FileNotFoundError: If ``modelPath`` does not exist.
         RuntimeError: If the installed OpenCV has no LightGlue matcher (it needs OpenCV 5.1).
     """
-    if detector not in _LEARNED_DETECTORS:
+    if detector not in _LIGHTGLUE_DETECTORS:
         raise ValueError(f"detector must be 'ALIKED' or 'DISK', got {detector!r}")
     if normalization not in ("model", "maxSide"):
         raise ValueError(f"normalization must be 'model' or 'maxSide', got {normalization!r}")

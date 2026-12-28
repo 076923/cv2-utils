@@ -112,3 +112,25 @@ def test_peakColors_uses_every_pixel_quickly():
 def test_peakColors_validation(src, kwargs):
     with pytest.raises(ValueError):
         cv.peakColors(src, **kwargs)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_peakColors_oklab_finds_the_same_colors(seed):
+    img = _three_colors(seed, "gaussian")
+    maps, centers = cv.peakColors(img, space="oklab")
+    assert len(centers) == 3 and maps.shape == img.shape[:2]
+    for color in (RED, GREEN, BLUE):
+        assert any(_close(c, color) for c in centers), color
+
+
+def test_peakColors_oklab_separates_by_lightness():
+    img = np.zeros((40, 80, 3), np.uint8)
+    img[:, :40] = (40, 40, 40)
+    img[:, 40:] = (200, 200, 200)
+    maps, centers = cv.peakColors(img, space="oklab")
+    assert len(centers) == 2 and maps[0, 0] != maps[0, 79]
+
+
+def test_peakColors_space_validation():
+    with pytest.raises(ValueError, match="space"):
+        cv.peakColors(np.zeros((8, 8, 3), np.uint8), space="hsv")  # type: ignore[arg-type]

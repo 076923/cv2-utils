@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 
 from .._validate import check_finite, check_image_not_empty
-from .cluster import Clusters
+from .cluster import Clusters, ColorSpace, _check_space, _to_space
 
 __all__ = ["peakColors"]
 
@@ -96,6 +96,8 @@ def peakColors(
     sigma: float = 0.75,
     minShare: float = 0.01,
     minRegion: int = 0,
+    *,
+    space: ColorSpace = "lab",
 ) -> Clusters:
     """Cluster the pixel colors at the peaks of the color histogram, finding the number of colors by itself.
 
@@ -107,12 +109,14 @@ def peakColors(
 
     Args:
         src: 8-bit BGR image.
-        bins: Histogram cells per Lab axis. More bins separate similar colors; fewer bins merge them.
+        bins: Histogram cells per color axis. More bins separate similar colors; fewer bins merge them.
         sigma: Histogram smoothing, in cells. Larger values give fewer, broader colors.
         minShare: Peaks with less than this fraction of the pixels are merged into the nearest stronger color.
         minRegion: If positive, connected regions smaller than this many pixels take the label of the
             surrounding region. This removes speckles and gives cleaner segments, but also removes small details
             such as thin text.
+        space: Color space of the histogram: CIE ``"lab"`` (default) or ``"oklab"``, whose axes follow perceived
+            lightness and hue more evenly (see :func:`toOklab`).
 
     Returns:
         :class:`Clusters` ``(maps, centers)`` as for :func:`kmeansColors`: ``maps`` holds labels ``0 .. n-1``,
@@ -132,16 +136,22 @@ def peakColors(
         raise ValueError(f"minShare must be in [0, 1), got {minShare}")
     if minRegion < 0:
         raise ValueError(f"minRegion must not be negative, got {minRegion}")
+    _check_space(space)
 
-    lab = cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.int64)
-    cell = lab * bins // 256
+    if space == "lab":
+        coords = cv2.cvtColor(src, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.int64)
+    else:  # Oklab scaled by 255 with a and b offset by 128, so all three axes fill 0..255 like 8-bit Lab
+        coords = np.clip(np.rint(_to_space(src, "oklab") + np.array([0, 128, 128], np.float32)), 0, 255).astype(
+            np.int64
+        )
+    cell = coords * bins // 256
     flat = (cell[:, 0] * bins + cell[:, 1]) * bins + cell[:, 2]
     hist = np.bincount(flat, minlength=bins**3).astype(np.float64).reshape(bins, bins, bins)
 
     peak_of_cell = _climb(_smooth(hist, sigma))
     peak_of_pixel = peak_of_cell[flat]
 
-    # Merge weak peaks into the nearest strong one (distance between peak cells in Lab).
+    # Merge weak peaks into the nearest strong one (distance between peak cells in the color space).
     peaks, mass = np.unique(peak_of_pixel, return_counts=True)
     strong = peaks[mass >= minShare * len(flat)]
     if strong.size == 0:

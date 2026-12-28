@@ -30,6 +30,22 @@ zensical serve      # preview the documentation at http://localhost:8000
 pytest benchmarks   # timings and performance regression guards (see below)
 ```
 
+### Real models
+
+The OpenCV 5.1 learned features and the DaSiamRPN tracker are tested with fakes, because their models are large
+downloads. `tests/test_models.py` runs them end to end (a known homography, a moving target, from a folder with a
+Korean name) and is skipped unless the models are given. Run it before a release that touches them:
+
+```bash
+export CV2U_MODEL_ALIKED=models/aliked-n16rot-top1k-640.onnx CV2U_MODEL_LIGHTGLUE_ALIKED=models/aliked_lightglue.onnx
+export CV2U_MODEL_DISK=models/disk.onnx CV2U_MODEL_LIGHTGLUE_DISK=models/disk_lightglue.onnx
+export CV2U_MODEL_XFEAT=models/xfeat.onnx CV2U_MODEL_DASIAMRPN=models/dasiamrpn  # the three dasiamrpn_*.onnx
+pytest tests/test_models.py -rs
+```
+
+The download links are those of OpenCV's own tests, in `testdata/dnn/download_models.py` of
+[opencv_extra](https://github.com/opencv/opencv_extra) (branch `5.x`).
+
 ### Benchmarks
 
 `benchmarks/` is not part of the normal test run. `benchmarks/test_overhead.py` holds the regression guards: each

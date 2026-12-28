@@ -505,7 +505,7 @@ Full reference with parameters and exceptions: <https://076923.github.io/cv2-uti
 | `maskBoundingRect(mask)`, `applyMask(src, mask, fill=0)` | Box of the nonzero pixels; keep the masked pixels, fill the rest. |
 | `findLines(src, minLength=30, maxGap=10)`, `findCircles(src, minRadius=0, maxRadius=0)`, `findBlobs(src, minArea=10)` | Hough lines and circles and blob detection as plain `(N, 4)` / `(N, 3)` arrays. |
 | `matchFeatures(src, reference, method="ORB", ratio=0.75, matcher=None)`, `alignImages(src, reference, motion="homography", matcher=None)` | Keypoint matching with the ratio test or LightGlue; register one image onto another. |
-| `createFeatureDetector(name, modelPath=None, **params)`, `createLightGlueMatcher(modelPath)`, `availableFeatureDetectors()` | ORB/SIFT/AKAZE/... or OpenCV 5.1's ALIKED and DISK by name; the LightGlue matcher; what the installed OpenCV provides. |
+| `createFeatureDetector(name, modelPath=None, **params)`, `createLightGlueMatcher(modelPath)`, `availableFeatureDetectors()` | ORB/SIFT/AKAZE/... or OpenCV 5.1's ALIKED, DISK and XFeat by name; the LightGlue matcher; what the installed OpenCV provides. |
 | `fillHoles(mask, maxHoleArea=None)`, `removeSmallObjects(mask, minArea)` | Mask clean-up. |
 | `contourStats(contour)` | Area, perimeter, rect, center, aspect ratio, extent, solidity, circularity, equivalent diameter and orientation in one named tuple. |
 | `sortContours(contours, method="left-to-right")`, `filterContours(contours, minArea=0, ..., minCircularity=0)` | Reading order or size order; keep the shapes whose measurements are in range. |

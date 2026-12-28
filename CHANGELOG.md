@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-28
+
+Fixes for problems found after 1.2.0, a few options, and the first runs against the real OpenCV 5.1 models. No new
+API names (358). No breaking changes, except that `splitTouching` labels no longer touch (see Changed).
+
+### Added
+
+- `createFeatureDetector("XFeat", modelPath)`: OpenCV 5.1's learned XFeat detector, read through Python like DISK.
+- `connectedComponentsEx(..., crop=True)`: each component's mask covers only its box, so memory grows with the regions' own sizes instead of "components x image size".
+- `peakColors(..., space="oklab")`: build the color histogram in Oklab, like the other color clusterings.
+- `tests/test_models.py`: end-to-end tests with the real ALIKED, DISK, XFeat, LightGlue and DaSiamRPN models, skipped unless the `CV2U_MODEL_*` environment variables point at downloaded models (see CONTRIBUTING).
+
+### Changed
+
+- `splitTouching` always leaves a gap of at least one pixel between two labels, also diagonally, so `labels > 0` alone separates the blobs. Before, neighbouring labels could touch directly. The labels and their count are unchanged except for the pixels on the boundary.
+- CI pins mypy, pyright and ruff (Dependabot updates them in pull requests), so a new release of a checker cannot fail `main` without a code change.
+- The overhead guards measure the wrapper and the raw call in alternation and retry a failed comparison, so a noisy runner no longer fails them.
+
+### Fixed
+
+- mypy 2.5 reported 14 errors in typed code that 2.4 accepted (OpenCV results used as array indices and returned as `Any`); the code is unchanged in behaviour.
+- On Windows, `createFeatureDetector("ALIKED", ...)` and the model-backed trackers (`TrackerEx("DaSiamRPN", ...)`, Nano, Vit, GOTURN) could not open a model under a path with non-ASCII characters, such as a Korean user folder, and failed with an ONNX parse error. The file is now opened through its 8.3 short name or a temporary ASCII copy.
+- `createLightGlueMatcher` documents that DISK keeps every keypoint by default, which needs about 1 GB in LightGlue for one VGA image pair; limit it with `maxKeypoints`.
+
 ## [1.2.0] - 2026-12-13
 
 OpenCV 5.1 support and its new features, faster segmentation and measurement, and more regression tests. 7 new APIs

@@ -263,9 +263,9 @@ def splitTouching(mask: np.ndarray, *, minDistance: float = 0, threshold: float 
         threshold: Fraction of the distance-transform peak above which pixels become seeds.
 
     Returns:
-        ``int32`` label map: ``0`` background, ``1..N`` blobs. Where two blobs meet, the pixels both floods reach
-        in the same step stay ``0``, so there is mostly a thin gap, but neighbouring labels can also touch directly.
-        Blobs too small to get a seed of their own keep one label each.
+        ``int32`` label map: ``0`` background, ``1..N`` blobs. Where two blobs meet there is a gap of ``0`` pixels
+        at least one pixel wide, so no two labels touch, even diagonally, and ``labels > 0`` separates the blobs
+        for :func:`findContoursEx`. Blobs too small to get a seed of their own keep one label each.
 
     Raises:
         ValueError: If ``mask`` is not a 2-D array or an image, is empty, ``minDistance`` is negative, or
@@ -279,8 +279,20 @@ def splitTouching(mask: np.ndarray, *, minDistance: float = 0, threshold: float 
     dist = cv2.distanceTransform(fg, cv2.DIST_L2, 5)
     if float(np.max(dist)) <= 0:
         return np.zeros(fg.shape, np.int32)
-    labels = _floodDistance(fg, dist, _distance_markers(fg, minDistance, threshold))
+    labels = _separate(_floodDistance(fg, dist, _distance_markers(fg, minDistance, threshold)))
     return _labelUnseeded(fg, labels)
+
+
+def _separate(labels: np.ndarray) -> np.ndarray:
+    """Clear every pixel next to (also diagonally) a pixel of a smaller label, so different labels never touch.
+
+    Only the larger label of each touching pair gives up its pixels, so the gap stays one pixel wide.
+    """
+    # Smallest nonzero label around each pixel: erode with the background set above every label (float32 holds
+    # labels exactly up to 2**24, and cv.erode has no int32 version).
+    above = np.float32(int(labels.max()) + 1)
+    smallest = cv2.erode(np.where(labels > 0, labels.astype(np.float32), above), np.ones((3, 3), np.uint8))
+    return np.where(smallest < labels, 0, labels).astype(np.int32)
 
 
 def _labelUnseeded(fg: np.ndarray, labels: np.ndarray) -> np.ndarray:
@@ -422,23 +434,27 @@ class Component(NamedTuple):
     centroid: tuple[float, float]
     """Center of mass ``(x, y)``."""
     mask: np.ndarray
-    """``uint8`` 0/255 mask of the full image size with only this component."""
+    """``uint8`` 0/255 mask with only this component: of the full image size, or of the box size with ``crop=True``."""
 
 
-def connectedComponentsEx(mask: np.ndarray, *, connectivity: int = 8, minArea: int = 0) -> list[Component]:
+def connectedComponentsEx(
+    mask: np.ndarray, *, connectivity: int = 8, minArea: int = 0, crop: bool = False
+) -> list[Component]:
     """``cv.connectedComponentsWithStats`` as a list of components, largest first, each with its own mask.
 
     OpenCV returns four parallel arrays (count, labels, stats, centroids) indexed by ``CC_STAT_*`` constants, with
     the background in row 0. This gives one named tuple per region, sorted by area, so "the second largest blob"
     is ``components[1]`` and its box is ``components[1].box``.
 
-    Every component carries a mask of the full image size, so memory grows as "components x image size": for
-    thousands of regions, raise ``minArea`` or use :func:`keepComponents` (one mask for all of them) instead.
+    By default every component carries a mask of the full image size, so memory grows as "components x image
+    size". With ``crop=True`` each mask covers only the component's box (place it at ``box[:2]``), so memory grows
+    with the regions' own sizes; use that for thousands of regions, or :func:`keepComponents` for one mask of all.
 
     Args:
         mask: Binary mask; nonzero (or ``True``) pixels are foreground.
         connectivity: 8 (diagonal neighbors connect) or 4.
         minArea: Skip regions with fewer pixels.
+        crop: Give each mask the size of the component's box ``(h, w)`` instead of the image size.
 
     Returns:
         A list of :class:`Component`, sorted by area (largest first, ties by label); empty for an empty mask.
@@ -465,11 +481,14 @@ def connectedComponentsEx(mask: np.ndarray, *, connectivity: int = 8, minArea: i
         )
         centroid = (float(centroids[label, 0]), float(centroids[label, 1]))
         x, y, w, h = box
-        component_mask = np.zeros(labels.shape, np.uint8)  # compare inside the box only, not the whole image
-        # cv.compare gives the 0/255 mask directly and is several times faster than NumPy's == and * 255.
-        component_mask[y : y + h, x : x + w] = cv2.compare(
-            labels[y : y + h, x : x + w], np.full((1, 1), label, np.int32), cv2.CMP_EQ
-        )
+        # Compare inside the box only, not the whole image; cv.compare gives the 0/255 mask directly and is
+        # several times faster than NumPy's == and * 255.
+        inside = cv2.compare(labels[y : y + h, x : x + w], np.full((1, 1), label, np.int32), cv2.CMP_EQ)
+        if crop:
+            component_mask = inside
+        else:
+            component_mask = np.zeros(labels.shape, np.uint8)
+            component_mask[y : y + h, x : x + w] = inside
         components.append(Component(label, area, box, centroid, component_mask))
     components.sort(key=lambda c: (-c.area, c.label))
     return components
